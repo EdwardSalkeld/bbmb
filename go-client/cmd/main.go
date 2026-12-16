@@ -98,7 +98,7 @@ func main() {
 		}
 		defer c.Close()
 
-		msg, err := c.PickupMessage(queueName, timeoutSeconds, waitSeconds)
+		msg, err := c.PickupWithReceipt(queueName, timeoutSeconds, waitSeconds)
 		if err == client.ErrQueueEmpty {
 			fmt.Println("Queue is empty")
 			os.Exit(0)
@@ -108,6 +108,7 @@ func main() {
 		}
 
 		fmt.Printf("GUID: %s\n", msg.GUID)
+		fmt.Printf("Receipt: %s\n", msg.Receipt)
 		fmt.Printf("Content: %s\n", msg.Content)
 		fmt.Printf("Checksum: %s\n", msg.Checksum)
 
@@ -139,7 +140,7 @@ func main() {
 		}
 		defer c.Close()
 
-		msg, err := c.PickupMessage(queueName, timeoutSeconds, waitSeconds)
+		msg, err := c.PickupWithReceipt(queueName, timeoutSeconds, waitSeconds)
 		if err == client.ErrQueueEmpty {
 			fmt.Println("Queue is empty")
 			os.Exit(0)
@@ -152,7 +153,7 @@ func main() {
 		fmt.Printf("Content: %s\n", msg.Content)
 		fmt.Printf("Checksum: %s\n", msg.Checksum)
 
-		if err := c.DeleteMessage(queueName, msg.GUID); err != nil {
+		if err := c.Acknowledge(queueName, msg.GUID, msg.Receipt); err != nil {
 			log.Fatalf("Failed to delete message: %v", err)
 		}
 
@@ -161,12 +162,13 @@ func main() {
 	case "delete":
 		fs := flag.NewFlagSet("delete", flag.ExitOnError)
 		fs.StringVar(&queueName, "queue", "", "Queue name (required)")
+		receipt := fs.String("receipt", "", "Pickup receipt (required)")
 		fs.StringVar(&guid, "guid", "", "Message GUID (required)")
 		fs.StringVar(serverAddr, "server", "localhost:9876", "Server address")
 		fs.Parse(os.Args[2:])
 
-		if queueName == "" || guid == "" {
-			log.Fatal("--queue and --guid are required")
+		if queueName == "" || guid == "" || *receipt == "" {
+			log.Fatal("--queue, --guid and --receipt are required")
 		}
 
 		c := client.NewClient(*serverAddr)
@@ -175,7 +177,7 @@ func main() {
 		}
 		defer c.Close()
 
-		if err := c.DeleteMessage(queueName, guid); err != nil {
+		if err := c.Acknowledge(queueName, guid, *receipt); err != nil {
 			log.Fatalf("Failed to delete message: %v", err)
 		}
 
@@ -196,7 +198,7 @@ func printUsage() {
 	fmt.Println("  add           --queue=<name> --content=<text> [--server=<addr>]")
 	fmt.Println("  pickup        --queue=<name> [--timeout=<seconds>] [--wait=<seconds>] [--server=<addr>]")
 	fmt.Println("  consume       --queue=<name> [--timeout=<seconds>] [--wait=<seconds>] [--server=<addr>]  (pickup + delete)")
-	fmt.Println("  delete        --queue=<name> --guid=<id> [--server=<addr>]")
+	fmt.Println("  delete        --queue=<name> --guid=<id> --receipt=<receipt> [--server=<addr>]")
 	fmt.Println()
 	fmt.Println("Default server: localhost:9876")
 }

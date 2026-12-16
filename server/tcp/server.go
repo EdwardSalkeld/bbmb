@@ -69,12 +69,10 @@ func (s *Server) handleConnection(conn net.Conn) {
 			response = s.handleEnsureQueue(payload)
 		case protocol.CmdAddMessage:
 			response = s.handleAddMessage(payload)
-		case protocol.CmdPickupMessage:
-			response = s.handlePickupMessage(payload)
 		case protocol.CmdPickupWithReceipt:
-			response = s.pickup(payload, true)
-		case protocol.CmdDeleteMessage, protocol.CmdAcknowledge:
-			response = s.handleDeleteMessage(payload, cmdType == protocol.CmdAcknowledge)
+			response = s.handlePickupMessage(payload)
+		case protocol.CmdAcknowledge:
+			response = s.handleAcknowledge(payload)
 		default:
 			log.Printf("unknown command type: %d", cmdType)
 			return
@@ -157,10 +155,6 @@ func (s *Server) handleAddMessage(payload []byte) []byte {
 }
 
 func (s *Server) handlePickupMessage(payload []byte) []byte {
-	return s.pickup(payload, false)
-}
-
-func (s *Server) pickup(payload []byte, withReceipt bool) []byte {
 	req, err := protocol.DecodePickupMessage(payload)
 	if err != nil {
 		return protocol.EncodePickupMessageResponse(&protocol.PickupMessageResponse{
@@ -181,11 +175,7 @@ func (s *Server) pickup(payload []byte, withReceipt bool) []byte {
 		waitStart = time.Now()
 	}
 
-	pickup := q.PickupWithWait
-	if withReceipt {
-		pickup = q.PickupWithReceipt
-	}
-	msg, err := pickup(req.TimeoutSeconds, req.WaitSeconds)
+	msg, err := q.PickupWithReceipt(req.TimeoutSeconds, req.WaitSeconds)
 	if req.WaitSeconds > 0 {
 		s.collector.ObservePickupWaitDuration(time.Since(waitStart))
 	}
@@ -215,45 +205,37 @@ func (s *Server) pickup(payload []byte, withReceipt bool) []byte {
 	})
 }
 
-func (s *Server) handleDeleteMessage(payload []byte, withReceipt bool) []byte {
-	decode := protocol.DecodeDeleteMessage
-	if withReceipt {
-		decode = protocol.DecodeAcknowledge
-	}
-	req, err := decode(payload)
+func (s *Server) handleAcknowledge(payload []byte) []byte {
+	req, err := protocol.DecodeAcknowledge(payload)
 	if err != nil {
-		return protocol.EncodeDeleteMessageResponse(&protocol.DeleteMessageResponse{
+		return protocol.EncodeAcknowledgeResponse(&protocol.AcknowledgeResponse{
 			Status: protocol.StatusInternalError,
 		})
 	}
 
 	q, exists := s.manager.GetQueue(req.QueueName)
 	if !exists {
-		return protocol.EncodeDeleteMessageResponse(&protocol.DeleteMessageResponse{
+		return protocol.EncodeAcknowledgeResponse(&protocol.AcknowledgeResponse{
 			Status: protocol.StatusNotFound,
 		})
 	}
 
-	if withReceipt {
-		err = q.Acknowledge(req.GUID, req.Receipt)
-	} else {
-		err = q.Delete(req.GUID)
-	}
+	err = q.Acknowledge(req.GUID, req.Receipt)
 	if err == queue.ErrMessageNotFound {
-		return protocol.EncodeDeleteMessageResponse(&protocol.DeleteMessageResponse{
+		return protocol.EncodeAcknowledgeResponse(&protocol.AcknowledgeResponse{
 			Status: protocol.StatusNotFound,
 		})
 	}
 	if err != nil {
 		log.Printf("Queue write failed: %v", err)
-		return protocol.EncodeDeleteMessageResponse(&protocol.DeleteMessageResponse{
+		return protocol.EncodeAcknowledgeResponse(&protocol.AcknowledgeResponse{
 			Status: protocol.StatusInternalError,
 		})
 	}
 
 	s.collector.IncrMessagesDeleted()
 
-	return protocol.EncodeDeleteMessageResponse(&protocol.DeleteMessageResponse{
+	return protocol.EncodeAcknowledgeResponse(&protocol.AcknowledgeResponse{
 		Status: protocol.StatusOK,
 	})
 }

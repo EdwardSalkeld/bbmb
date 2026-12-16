@@ -147,9 +147,9 @@ func DecodePickupMessage(payload []byte) (*PickupMessageRequest, error) {
 	waitSeconds := 0
 	switch len(payload) - offset {
 	case 0:
-		// Backward-compatible shape: queue_name + timeout_seconds
+		// Non-blocking pickup: queue_name + timeout_seconds
 	case 4:
-		// New shape: queue_name + timeout_seconds + wait_seconds
+		// Optional wait: queue_name + timeout_seconds + wait_seconds
 		waitSeconds = int(binary.BigEndian.Uint32(payload[offset : offset+4]))
 	default:
 		return nil, io.ErrUnexpectedEOF
@@ -168,22 +168,12 @@ func EncodePickupMessageResponse(resp *PickupMessageResponse) []byte {
 		buf = append(buf, writeString(resp.GUID)...)
 		buf = append(buf, writeString(resp.Content)...)
 		buf = append(buf, writeString(resp.Checksum)...)
-		if resp.Receipt != "" {
-			buf = append(buf, writeString(resp.Receipt)...)
-		}
+		buf = append(buf, writeString(resp.Receipt)...)
 	}
 	return buf
 }
 
-func DecodeDeleteMessage(payload []byte) (*DeleteMessageRequest, error) {
-	return decodeDelete(payload, false)
-}
-
-func DecodeAcknowledge(payload []byte) (*DeleteMessageRequest, error) {
-	return decodeDelete(payload, true)
-}
-
-func decodeDelete(payload []byte, withReceipt bool) (*DeleteMessageRequest, error) {
+func DecodeAcknowledge(payload []byte) (*AcknowledgeRequest, error) {
 	queueName, offset, err := readString(payload, 0)
 	if err != nil {
 		return nil, err
@@ -193,23 +183,20 @@ func decodeDelete(payload []byte, withReceipt bool) (*DeleteMessageRequest, erro
 		return nil, err
 	}
 
-	var receipt string
-	if withReceipt {
-		receipt, offset, err = readString(payload, offset)
-		if err != nil || receipt == "" {
-			return nil, errors.New("missing receipt")
-		}
+	receipt, offset, err := readString(payload, offset)
+	if err != nil || receipt == "" {
+		return nil, errors.New("missing receipt")
 	}
 	if offset != len(payload) {
-		return nil, errors.New("unexpected delete data")
+		return nil, errors.New("unexpected acknowledgement data")
 	}
-	return &DeleteMessageRequest{
+	return &AcknowledgeRequest{
 		Receipt:   receipt,
 		QueueName: queueName,
 		GUID:      guid,
 	}, nil
 }
 
-func EncodeDeleteMessageResponse(resp *DeleteMessageResponse) []byte {
+func EncodeAcknowledgeResponse(resp *AcknowledgeResponse) []byte {
 	return []byte{byte(resp.Status)}
 }

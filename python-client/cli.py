@@ -24,7 +24,7 @@ Examples:
   %(prog)s pickup --queue myqueue --timeout 30
   %(prog)s pickup --queue myqueue --timeout 30 --wait 5
   %(prog)s consume --queue myqueue --timeout 30
-  %(prog)s delete --queue myqueue --guid <message-id>
+  %(prog)s delete --queue myqueue --guid <message-id> --receipt <receipt>
         """,
     )
 
@@ -40,6 +40,7 @@ Examples:
     )
     parser.add_argument("--queue", help="Queue name (required)")
     parser.add_argument("--content", help="Message content (for add command)")
+    parser.add_argument("--receipt", help="Pickup receipt (for delete command)")
     parser.add_argument("--guid", help="Message GUID (for delete command)")
     parser.add_argument(
         "--timeout",
@@ -56,6 +57,8 @@ Examples:
 
     args = parser.parse_args()
 
+    if args.command == "delete" and not (args.guid and args.receipt):
+        parser.error("delete requires --guid and --receipt")
     if not args.queue:
         print("Error: --queue is required", file=sys.stderr)
         sys.exit(1)
@@ -78,8 +81,11 @@ Examples:
 
             elif args.command == "pickup":
                 try:
-                    msg = client.pickup_message(args.queue, args.timeout, args.wait)
+                    msg = client.pickup_with_receipt(
+                        args.queue, args.timeout, args.wait
+                    )
                     print(f"GUID: {msg.guid}")
+                    print(f"Receipt: {msg.receipt}")
                     print(f"Content: {msg.content}")
                     print(f"Checksum: {msg.checksum}")
                 except QueueEmptyError:
@@ -87,23 +93,19 @@ Examples:
 
             elif args.command == "consume":
                 try:
-                    msg = client.pickup_message(args.queue, args.timeout, args.wait)
+                    msg = client.pickup_with_receipt(
+                        args.queue, args.timeout, args.wait
+                    )
                     print(f"GUID: {msg.guid}")
                     print(f"Content: {msg.content}")
                     print(f"Checksum: {msg.checksum}")
-                    client.delete_message(args.queue, msg.guid)
+                    client.acknowledge(args.queue, msg.guid, msg.receipt)
                     print("Message consumed (deleted)")
                 except QueueEmptyError:
                     print("Queue is empty")
 
             elif args.command == "delete":
-                if not args.guid:
-                    print(
-                        "Error: --guid is required for delete command", file=sys.stderr
-                    )
-                    sys.exit(1)
-
-                client.delete_message(args.queue, args.guid)
+                client.acknowledge(args.queue, args.guid, args.receipt)
                 print(f"Message {args.guid} deleted from queue '{args.queue}'")
 
     except NotFoundError as e:

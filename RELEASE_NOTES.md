@@ -1,0 +1,15 @@
+## Breaking change after v15 — delivery receipts required
+
+BBMB now closes connections that send pickup 0x03 or delete 0x04. Producers
+using only ensure and add need no changes.
+
+1. Run v15 while migrating. Use the Go or Python libraries from v14 or later
+   with receipt pickup (0x05) and acknowledgement (0x06). For command-line
+   consumers, install the CLIs from this release. Pass both `--guid` and
+   `--receipt` to `delete`, or use `consume` for automatic acknowledgement.
+2. Stop all legacy consumers and let their work finish before upgrading the
+   broker. A GUID alone can no longer acknowledge a delivery.
+3. Start the new broker with the same database. Queued messages retain their
+   order. Active receipts continue working until expiry. Older leases without
+   receipts expire on their original schedule and receive fresh receipts on
+   redelivery. No database reset is needed.

@@ -32,8 +32,7 @@ class ServerError(BBMBError):
 class CommandType:
     ENSURE_QUEUE = 0x01
     ADD_MESSAGE = 0x02
-    PICKUP_MESSAGE = 0x03
-    DELETE_MESSAGE = 0x04
+    # 0x03 and 0x04 are reserved for retired GUID-only clients.
     PICKUP_WITH_RECEIPT = 0x05
     ACKNOWLEDGE = 0x06
 
@@ -55,7 +54,7 @@ class Message:
     guid: str
     content: str
     checksum: str
-    receipt: str = ""
+    receipt: str
 
 
 class Client:
@@ -181,29 +180,15 @@ class Client:
         else:
             raise BBMBError(f"Unexpected status: {status}")
 
-    def pickup_message(
-        self, queue_name: str, timeout_seconds: int = 30, wait_seconds: int = 0
-    ) -> Message:
-        return self._pickup(
-            CommandType.PICKUP_MESSAGE, queue_name, timeout_seconds, wait_seconds
-        )
-
     def pickup_with_receipt(
         self, queue_name: str, timeout_seconds: int = 30, wait_seconds: int = 0
-    ) -> Message:
-        return self._pickup(
-            CommandType.PICKUP_WITH_RECEIPT, queue_name, timeout_seconds, wait_seconds
-        )
-
-    def _pickup(
-        self, command: int, queue_name: str, timeout_seconds: int, wait_seconds: int
     ) -> Message:
         payload = self._write_string(queue_name)
         payload += struct.pack(">I", timeout_seconds)
         if wait_seconds > 0:
             payload += struct.pack(">I", wait_seconds)
 
-        self._write_frame(command, payload)
+        self._write_frame(CommandType.PICKUP_WITH_RECEIPT, payload)
 
         _, resp_payload = self._read_frame()
         status = struct.unpack("B", resp_payload[:1])[0]
@@ -213,11 +198,9 @@ class Client:
             guid, offset = self._read_string(resp_payload, offset)
             content, offset = self._read_string(resp_payload, offset)
             checksum, offset = self._read_string(resp_payload, offset)
-            receipt = ""
-            if command == CommandType.PICKUP_WITH_RECEIPT:
-                receipt, offset = self._read_string(resp_payload, offset)
-                if not receipt:
-                    raise BBMBError("Missing pickup receipt")
+            receipt, _ = self._read_string(resp_payload, offset)
+            if not receipt:
+                raise BBMBError("Missing pickup receipt")
             return Message(
                 guid=guid, content=content, checksum=checksum, receipt=receipt
             )
@@ -228,19 +211,12 @@ class Client:
         else:
             raise BBMBError(f"Unexpected status: {status}")
 
-    def delete_message(self, queue_name: str, guid: str):
-        self._delete(CommandType.DELETE_MESSAGE, queue_name, guid, "")
-
     def acknowledge(self, queue_name: str, guid: str, receipt: str) -> None:
         if not receipt:
             raise BBMBError("Missing pickup receipt")
-        self._delete(CommandType.ACKNOWLEDGE, queue_name, guid, receipt)
-
-    def _delete(self, command: int, queue_name: str, guid: str, receipt: str) -> None:
         payload = self._write_string(queue_name) + self._write_string(guid)
-        if receipt:
-            payload += self._write_string(receipt)
-        self._write_frame(command, payload)
+        payload += self._write_string(receipt)
+        self._write_frame(CommandType.ACKNOWLEDGE, payload)
 
         _, resp_payload = self._read_frame()
         status = struct.unpack("B", resp_payload[:1])[0]

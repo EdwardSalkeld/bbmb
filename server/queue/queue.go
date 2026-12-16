@@ -44,23 +44,11 @@ func (q *Queue) Add(msg *Message) error {
 	return nil
 }
 
-func (q *Queue) Pickup(timeoutSeconds int) (*Message, error) {
-	return q.PickupWithWait(timeoutSeconds, 0)
-}
-
-func (q *Queue) PickupWithWait(timeoutSeconds int, waitSeconds int) (*Message, error) {
-	return q.pickup(timeoutSeconds, waitSeconds, false)
-}
-
 func (q *Queue) PickupWithReceipt(timeoutSeconds, waitSeconds int) (*Message, error) {
-	return q.pickup(timeoutSeconds, waitSeconds, true)
-}
-
-func (q *Queue) pickup(timeoutSeconds, waitSeconds int, withReceipt bool) (*Message, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
-	if msg, err := q.pickupAvailableLocked(timeoutSeconds, withReceipt); err != ErrQueueEmpty {
+	if msg, err := q.pickupAvailableLocked(timeoutSeconds); err != ErrQueueEmpty {
 		return msg, err
 	}
 
@@ -84,24 +72,16 @@ func (q *Queue) pickup(timeoutSeconds, waitSeconds int, withReceipt bool) (*Mess
 		q.cond.Wait()
 		timer.Stop()
 
-		if msg, err := q.pickupAvailableLocked(timeoutSeconds, withReceipt); err != ErrQueueEmpty {
+		if msg, err := q.pickupAvailableLocked(timeoutSeconds); err != ErrQueueEmpty {
 			return msg, err
 		}
 	}
-}
-
-func (q *Queue) Delete(id string) error {
-	return q.remove(id, "")
 }
 
 func (q *Queue) Acknowledge(id, receipt string) error {
 	if receipt == "" {
 		return ErrMessageNotFound
 	}
-	return q.remove(id, receipt)
-}
-
-func (q *Queue) remove(id, receipt string) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
@@ -110,7 +90,7 @@ func (q *Queue) remove(id, receipt string) error {
 			if msg.Receipt != receipt {
 				return ErrMessageNotFound
 			}
-			if receipt != "" && (msg.State != StatePickedUp || !time.Now().Before(msg.TimeoutAt)) {
+			if msg.State != StatePickedUp || !time.Now().Before(msg.TimeoutAt) {
 				return ErrMessageNotFound
 			}
 			if q.db != nil {
@@ -170,16 +150,12 @@ func (q *Queue) Name() string {
 	return q.name
 }
 
-func (q *Queue) pickupAvailableLocked(timeoutSeconds int, withReceipt bool) (*Message, error) {
+func (q *Queue) pickupAvailableLocked(timeoutSeconds int) (*Message, error) {
 	for _, msg := range q.messages {
 		if msg.State == StateAvailable {
-			var receipt string
-			if withReceipt {
-				var err error
-				receipt, err = generateGUID()
-				if err != nil {
-					return nil, err
-				}
+			receipt, err := generateGUID()
+			if err != nil {
+				return nil, err
 			}
 			deadline := time.Now().Add(time.Duration(timeoutSeconds) * time.Second)
 			if q.db != nil {

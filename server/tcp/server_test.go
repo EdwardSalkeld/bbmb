@@ -55,7 +55,7 @@ func TestHandlePickupMessageWaitBlocksAndWakesOnAdd(t *testing.T) {
 	}
 }
 
-func TestHandlePickupMessageSupportsLegacyPayload(t *testing.T) {
+func TestHandlePickupMessageWithoutWait(t *testing.T) {
 	s, manager := newTestServer()
 	manager.EnsureQueue("q")
 	q, _ := manager.GetQueue("q")

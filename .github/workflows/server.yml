@@ -29,11 +29,22 @@ jobs:
       working-directory: ./server
       run: go build -trimpath -ldflags="-s -w" -v .
 
+    - name: Check out BBMB v15 for the database upgrade test
+      uses: actions/checkout@v7
+      with:
+        ref: eb2ddf59bba124f45492c8815de46bb8391a9c6d
+        path: compatibility/v15
+        persist-credentials: false
+
+    - name: Build compatibility broker
+      working-directory: compatibility/v15/server
+      run: go build -o "$RUNNER_TEMP/bbmb-v15" .
+
     - name: Run tests
       working-directory: ./server
       run: |
         go test -race -v ./...
-        PYTHONPATH=../python-client python3 test_restart.py
+        BBMB_V15_BIN="$RUNNER_TEMP/bbmb-v15" PYTHONPATH=../python-client python3 test_restart.py
         go test -v -coverprofile=coverage.out ./protocol ./queue ./metrics
 
     - name: Display coverage

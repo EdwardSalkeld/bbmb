@@ -42,7 +42,7 @@ func TestQueueAddAndPickup(t *testing.T) {
 		t.Errorf("Expected queue size 2, got %d", q.Size())
 	}
 
-	pickedMsg, err := q.Pickup(10)
+	pickedMsg, err := q.PickupWithReceipt(10, 0)
 	if err != nil {
 		t.Fatalf("Failed to pickup message: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestQueueAddAndPickup(t *testing.T) {
 func TestQueueEmpty(t *testing.T) {
 	q := NewQueue("test-queue")
 
-	_, err := q.Pickup(10)
+	_, err := q.PickupWithReceipt(10, 0)
 	if err != ErrQueueEmpty {
 		t.Errorf("Expected ErrQueueEmpty, got %v", err)
 	}
@@ -75,7 +75,11 @@ func TestQueueDelete(t *testing.T) {
 	msg, _ := NewMessage("message", "check")
 	q.Add(msg)
 
-	if err := q.Delete(msg.ID); err != nil {
+	delivery, err := q.PickupWithReceipt(30, 0)
+	if err != nil || delivery.ID != msg.ID {
+		t.Fatalf("pickup: %v %v", delivery, err)
+	}
+	if err := q.Acknowledge(msg.ID, delivery.Receipt); err != nil {
 		t.Fatalf("Failed to delete message: %v", err)
 	}
 
@@ -87,7 +91,7 @@ func TestQueueDelete(t *testing.T) {
 func TestQueueDeleteNotFound(t *testing.T) {
 	q := NewQueue("test-queue")
 
-	err := q.Delete("non-existent-id")
+	err := q.Acknowledge("non-existent-id", "receipt")
 	if err != ErrMessageNotFound {
 		t.Errorf("Expected ErrMessageNotFound, got %v", err)
 	}
@@ -99,7 +103,7 @@ func TestQueueRequeueTimedOut(t *testing.T) {
 	msg, _ := NewMessage("message", "check")
 	q.Add(msg)
 
-	q.Pickup(0)
+	q.PickupWithReceipt(0, 0)
 
 	count := q.RequeueTimedOut()
 	if count != 1 {
@@ -128,9 +132,7 @@ func TestReceiptOwnership(t *testing.T) {
 		t.Fatalf("expired receipt: %v", err)
 	}
 	q.RequeueTimedOut()
-	if err := q.Delete(first.ID); err != ErrMessageNotFound {
-		t.Fatalf("legacy delete after expiry: %v", err)
-	}
+
 	second, err := q.PickupWithReceipt(60, 0)
 	if err != nil || second.ID != first.ID || second.Receipt == first.Receipt {
 		t.Fatalf("redelivery: %v %v", second, err)
@@ -140,9 +142,7 @@ func TestReceiptOwnership(t *testing.T) {
 			t.Fatalf("accepted invalid receipt: %v", err)
 		}
 	}
-	if err := q.Delete(second.ID); err != ErrMessageNotFound {
-		t.Fatalf("legacy delete: %v", err)
-	}
+
 	if err := q.Acknowledge(second.ID, second.Receipt); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestQueueConcurrency(t *testing.T) {
 	var wg sync.WaitGroup
 	for range pickups {
 		wg.Go(func() {
-			msg, err := q.PickupWithWait(30, 5)
+			msg, err := q.PickupWithReceipt(30, 5)
 			if err != nil {
 				t.Errorf("pickup: %v", err)
 				return
@@ -197,12 +197,12 @@ func TestQueueConcurrency(t *testing.T) {
 	}
 }
 
-func TestQueuePickupWithWaitWakesOnAdd(t *testing.T) {
+func TestQueuePickupWithReceiptWakesOnAdd(t *testing.T) {
 	q := NewQueue("test-queue")
 
 	done := make(chan *Message, 1)
 	go func() {
-		msg, err := q.PickupWithWait(10, 1)
+		msg, err := q.PickupWithReceipt(10, 1)
 		if err != nil {
 			done <- nil
 			return
@@ -228,11 +228,11 @@ func TestQueuePickupWithWaitWakesOnAdd(t *testing.T) {
 	}
 }
 
-func TestQueuePickupWithWaitTimesOut(t *testing.T) {
+func TestQueuePickupWithReceiptTimesOut(t *testing.T) {
 	q := NewQueue("test-queue")
 
 	start := time.Now()
-	_, err := q.PickupWithWait(10, 1)
+	_, err := q.PickupWithReceipt(10, 1)
 	elapsed := time.Since(start)
 	if err != ErrQueueEmpty {
 		t.Fatalf("expected ErrQueueEmpty, got %v", err)
@@ -242,7 +242,7 @@ func TestQueuePickupWithWaitTimesOut(t *testing.T) {
 	}
 }
 
-func TestQueuePickupWithWaitMultipleWaiters(t *testing.T) {
+func TestQueuePickupWithReceiptMultipleWaiters(t *testing.T) {
 	q := NewQueue("test-queue")
 
 	const waiters = 3
@@ -253,7 +253,7 @@ func TestQueuePickupWithWaitMultipleWaiters(t *testing.T) {
 	for i := 0; i < waiters; i++ {
 		go func() {
 			defer wg.Done()
-			_, err := q.PickupWithWait(10, 2)
+			_, err := q.PickupWithReceipt(10, 2)
 			results <- err
 		}()
 	}
@@ -282,7 +282,11 @@ func TestDeleteClearsUnusedSlot(t *testing.T) {
 	q.Add(last)
 	backing := q.messages
 	for _, msg := range []*Message{first, last} {
-		if err := q.Delete(msg.ID); err != nil {
+		delivery, err := q.PickupWithReceipt(30, 0)
+		if err != nil || delivery.ID != msg.ID {
+			t.Fatalf("pickup: %v %v", delivery, err)
+		}
+		if err := q.Acknowledge(msg.ID, delivery.Receipt); err != nil {
 			t.Fatal(err)
 		}
 		if backing[q.Size()] != nil {

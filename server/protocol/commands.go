@@ -3,10 +3,9 @@ package protocol
 type CommandType byte
 
 const (
-	CmdEnsureQueue       CommandType = 0x01
-	CmdAddMessage        CommandType = 0x02
-	CmdPickupMessage     CommandType = 0x03
-	CmdDeleteMessage     CommandType = 0x04
+	CmdEnsureQueue CommandType = 0x01
+	CmdAddMessage  CommandType = 0x02
+	// 0x03 and 0x04 are reserved for retired GUID-only clients.
 	CmdPickupWithReceipt CommandType = 0x05
 	CmdAcknowledge       CommandType = 0x06
 )
@@ -57,12 +56,12 @@ type PickupMessageResponse struct {
 	Checksum string
 }
 
-type DeleteMessageRequest struct {
+type AcknowledgeRequest struct {
 	Receipt   string
 	QueueName string
 	GUID      string
 }
 
-type DeleteMessageResponse struct {
+type AcknowledgeResponse struct {
 	Status StatusCode
 }

@@ -22,7 +22,7 @@ func TestWriteReadFrameRoundTrip(t *testing.T) {
 	var buf bytes.Buffer
 	payload := []byte("payload")
 
-	if err := writeFrame(&buf, CmdPickupMessage, payload); err != nil {
+	if err := writeFrame(&buf, CmdPickupWithReceipt, payload); err != nil {
 		t.Fatalf("writeFrame failed: %v", err)
 	}
 
@@ -30,15 +30,15 @@ func TestWriteReadFrameRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readFrame failed: %v", err)
 	}
-	if cmdType != CmdPickupMessage {
-		t.Fatalf("expected cmd %d, got %d", CmdPickupMessage, cmdType)
+	if cmdType != CmdPickupWithReceipt {
+		t.Fatalf("expected cmd %d, got %d", CmdPickupWithReceipt, cmdType)
 	}
 	if !bytes.Equal(decodedPayload, payload) {
 		t.Fatalf("payload mismatch: expected %q, got %q", payload, decodedPayload)
 	}
 }
 
-func TestEncodePickupMessageLegacyShape(t *testing.T) {
+func TestEncodePickupMessageWithoutWait(t *testing.T) {
 	payload := encodePickupMessage("q", 30)
 	if len(payload) != 9 {
 		t.Fatalf("expected payload length 9, got %d", len(payload))
@@ -72,11 +72,11 @@ func TestPickupReceipt(t *testing.T) {
 	for _, value := range []string{"id", "work", "checksum"} {
 		payload = append(payload, writeString(value)...)
 	}
-	if _, _, err := decodePickupMessageResponse(payload, true); err == nil {
+	if _, _, err := decodePickupMessageResponse(payload); err == nil {
 		t.Fatal("accepted missing receipt")
 	}
 	payload = append(payload, writeString("receipt")...)
-	status, d, err := decodePickupMessageResponse(payload, true)
+	status, d, err := decodePickupMessageResponse(payload)
 	if err != nil || status != StatusOK || d.GUID != "id" || d.Content != "work" || d.Checksum != "checksum" || d.Receipt != "receipt" {
 		t.Fatalf("unexpected delivery: %v %v", d, err)
 	}

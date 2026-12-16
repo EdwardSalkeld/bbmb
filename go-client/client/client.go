@@ -111,27 +111,15 @@ type Message struct {
 	Checksum string
 }
 
-func (c *Client) PickupMessage(queueName string, timeoutSeconds int, waitSeconds ...int) (*Message, error) {
-	delivery, err := c.pickup(CmdPickupMessage, queueName, timeoutSeconds, waitSeconds...)
-	if err != nil {
-		return nil, err
-	}
-	return &delivery.Message, nil
-}
-
 type Delivery struct {
 	Message
 	Receipt string
 }
 
 func (c *Client) PickupWithReceipt(queueName string, timeoutSeconds int, waitSeconds ...int) (*Delivery, error) {
-	return c.pickup(CmdPickupWithReceipt, queueName, timeoutSeconds, waitSeconds...)
-}
-
-func (c *Client) pickup(command CommandType, queueName string, timeoutSeconds int, waitSeconds ...int) (*Delivery, error) {
 	payload := encodePickupMessage(queueName, timeoutSeconds, waitSeconds...)
 
-	if err := writeFrame(c.conn, command, payload); err != nil {
+	if err := writeFrame(c.conn, CmdPickupWithReceipt, payload); err != nil {
 		return nil, err
 	}
 
@@ -140,7 +128,7 @@ func (c *Client) pickup(command CommandType, queueName string, timeoutSeconds in
 		return nil, err
 	}
 
-	status, delivery, err := decodePickupMessageResponse(respPayload, command == CmdPickupWithReceipt)
+	status, delivery, err := decodePickupMessageResponse(respPayload)
 	if err != nil {
 		return nil, err
 	}
@@ -157,21 +145,12 @@ func (c *Client) pickup(command CommandType, queueName string, timeoutSeconds in
 	}
 }
 
-func (c *Client) DeleteMessage(queueName, guid string) error {
-	return c.delete(CmdDeleteMessage, encodeDeleteMessage(queueName, guid))
-}
-
 func (c *Client) Acknowledge(queueName, guid, receipt string) error {
 	if receipt == "" {
 		return errors.New("missing pickup receipt")
 	}
-	payload := append(encodeDeleteMessage(queueName, guid), writeString(receipt)...)
-	return c.delete(CmdAcknowledge, payload)
-}
-
-func (c *Client) delete(command CommandType, payload []byte) error {
-
-	if err := writeFrame(c.conn, command, payload); err != nil {
+	payload := encodeAcknowledge(queueName, guid, receipt)
+	if err := writeFrame(c.conn, CmdAcknowledge, payload); err != nil {
 		return err
 	}
 

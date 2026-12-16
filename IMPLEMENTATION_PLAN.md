@@ -84,14 +84,14 @@ Define binary protocol over TCP (length-prefixed frames):
    - Request: `[queue_name_length][queue_name][content_length][content][checksum_length][checksum]`
    - Response: `[status][guid_length][guid]`
 
-3. **PICKUP_MESSAGE (0x03)**
-   - Request: `[queue_name_length][queue_name][timeout_seconds]`
-   - Response: `[status][guid_length][guid][content_length][content][checksum_length][checksum]`
+3. **PICKUP_WITH_RECEIPT (0x05)**
+   - Request: `[queue_name_length][queue_name][timeout_seconds][optional_wait_seconds]`
+   - Response: `[status][guid_length][guid][content_length][content][checksum_length][checksum][receipt_length][receipt]`
    - Status: 0x00=success, 0x01=empty queue
 
-4. **DELETE_MESSAGE (0x04)**
-   - Request: `[queue_name_length][queue_name][guid_length][guid]`
-   - Response: `[status: 0x00=success, 0x01=not_found]`
+4. **ACKNOWLEDGE (0x06)**
+   - Request: `[queue_name_length][queue_name][guid_length][guid][receipt_length][receipt]`
+   - Response: `[status: 0x00=success, 0x02=not_found]`
 
 #### 1.4 TCP Server ✅
 - [x] Create TCP listener on hardcoded port (9876)
@@ -135,8 +135,8 @@ Define binary protocol over TCP (length-prefixed frames):
 - [x] Implement API methods:
   - `EnsureQueue(queueName string) error`
   - `AddMessage(queueName, content, checksum string) (guid string, error)`
-  - `PickupMessage(queueName string, timeout int) (guid, content, checksum string, error)`
-  - `DeleteMessage(queueName, guid string) error`
+  - `PickupWithReceipt(queueName string, timeout int, wait ...int) (*Delivery, error)`
+  - `Acknowledge(queueName, guid, receipt string) error`
 - [x] Connection management (connect, reconnect, close)
 - [x] Error handling
 
@@ -146,7 +146,7 @@ Define binary protocol over TCP (length-prefixed frames):
   - `ensure-queue --queue=<name>`
   - `add --queue=<name> --content=<text>`
   - `pickup --queue=<name> --timeout=<seconds>`
-  - `delete --queue=<name> --guid=<id>`
+  - `delete --queue=<name> --guid=<id> --receipt=<receipt>`
 - [x] Support server address as flag (default to localhost:9876)
 
 ### Phase 4: Python Client ✅
@@ -158,8 +158,8 @@ Define binary protocol over TCP (length-prefixed frames):
 - [x] Implement API methods:
   - `ensure_queue(queue_name: str) -> None`
   - `add_message(queue_name: str, content: str) -> str`
-  - `pickup_message(queue_name: str, timeout: int) -> Message`
-  - `delete_message(queue_name: str, guid: str) -> None`
+  - `pickup_with_receipt(queue_name: str, timeout_seconds: int) -> Message`
+  - `acknowledge(queue_name: str, guid: str, receipt: str) -> None`
 - [x] Connection management
 - [x] Error handling and exceptions
 
