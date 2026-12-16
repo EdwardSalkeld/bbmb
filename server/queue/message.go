@@ -15,6 +15,7 @@ const (
 
 type Message struct {
 	seq           uint64
+	Receipt       string
 	ID            string
 	Content       string
 	Checksum      string

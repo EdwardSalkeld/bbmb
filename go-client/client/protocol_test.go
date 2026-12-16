@@ -66,3 +66,18 @@ func TestEncodePickupMessageWithWaitSeconds(t *testing.T) {
 		t.Fatalf("expected wait 5, got %d", wait)
 	}
 }
+
+func TestPickupReceipt(t *testing.T) {
+	payload := []byte{byte(StatusOK)}
+	for _, value := range []string{"id", "work", "checksum"} {
+		payload = append(payload, writeString(value)...)
+	}
+	if _, _, err := decodePickupMessageResponse(payload, true); err == nil {
+		t.Fatal("accepted missing receipt")
+	}
+	payload = append(payload, writeString("receipt")...)
+	status, d, err := decodePickupMessageResponse(payload, true)
+	if err != nil || status != StatusOK || d.GUID != "id" || d.Content != "work" || d.Checksum != "checksum" || d.Receipt != "receipt" {
+		t.Fatalf("unexpected delivery: %v %v", d, err)
+	}
+}

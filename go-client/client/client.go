@@ -112,9 +112,26 @@ type Message struct {
 }
 
 func (c *Client) PickupMessage(queueName string, timeoutSeconds int, waitSeconds ...int) (*Message, error) {
+	delivery, err := c.pickup(CmdPickupMessage, queueName, timeoutSeconds, waitSeconds...)
+	if err != nil {
+		return nil, err
+	}
+	return &delivery.Message, nil
+}
+
+type Delivery struct {
+	Message
+	Receipt string
+}
+
+func (c *Client) PickupWithReceipt(queueName string, timeoutSeconds int, waitSeconds ...int) (*Delivery, error) {
+	return c.pickup(CmdPickupWithReceipt, queueName, timeoutSeconds, waitSeconds...)
+}
+
+func (c *Client) pickup(command CommandType, queueName string, timeoutSeconds int, waitSeconds ...int) (*Delivery, error) {
 	payload := encodePickupMessage(queueName, timeoutSeconds, waitSeconds...)
 
-	if err := writeFrame(c.conn, CmdPickupMessage, payload); err != nil {
+	if err := writeFrame(c.conn, command, payload); err != nil {
 		return nil, err
 	}
 
@@ -123,18 +140,14 @@ func (c *Client) PickupMessage(queueName string, timeoutSeconds int, waitSeconds
 		return nil, err
 	}
 
-	status, guid, content, checksum, err := decodePickupMessageResponse(respPayload)
+	status, delivery, err := decodePickupMessageResponse(respPayload, command == CmdPickupWithReceipt)
 	if err != nil {
 		return nil, err
 	}
 
 	switch status {
 	case StatusOK:
-		return &Message{
-			GUID:     guid,
-			Content:  content,
-			Checksum: checksum,
-		}, nil
+		return delivery, nil
 	case StatusEmptyQueue:
 		return nil, ErrQueueEmpty
 	case StatusInternalError:
@@ -145,9 +158,20 @@ func (c *Client) PickupMessage(queueName string, timeoutSeconds int, waitSeconds
 }
 
 func (c *Client) DeleteMessage(queueName, guid string) error {
-	payload := encodeDeleteMessage(queueName, guid)
+	return c.delete(CmdDeleteMessage, encodeDeleteMessage(queueName, guid))
+}
 
-	if err := writeFrame(c.conn, CmdDeleteMessage, payload); err != nil {
+func (c *Client) Acknowledge(queueName, guid, receipt string) error {
+	if receipt == "" {
+		return errors.New("missing pickup receipt")
+	}
+	payload := append(encodeDeleteMessage(queueName, guid), writeString(receipt)...)
+	return c.delete(CmdAcknowledge, payload)
+}
+
+func (c *Client) delete(command CommandType, payload []byte) error {
+
+	if err := writeFrame(c.conn, command, payload); err != nil {
 		return err
 	}
 

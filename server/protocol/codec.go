@@ -169,25 +169,43 @@ func EncodePickupMessageResponse(resp *PickupMessageResponse) []byte {
 		buf = append(buf, writeString(resp.GUID)...)
 		buf = append(buf, writeString(resp.Content)...)
 		buf = append(buf, writeString(resp.Checksum)...)
+		if resp.Receipt != "" {
+			buf = append(buf, writeString(resp.Receipt)...)
+		}
 	}
 	return buf
 }
 
 func DecodeDeleteMessage(payload []byte) (*DeleteMessageRequest, error) {
-	offset := 0
+	return decodeDelete(payload, false)
+}
 
-	queueName, newOffset, err := readString(payload, offset)
+func DecodeAcknowledge(payload []byte) (*DeleteMessageRequest, error) {
+	return decodeDelete(payload, true)
+}
+
+func decodeDelete(payload []byte, withReceipt bool) (*DeleteMessageRequest, error) {
+	queueName, offset, err := readString(payload, 0)
 	if err != nil {
 		return nil, err
 	}
-	offset = newOffset
-
-	guid, _, err := readString(payload, offset)
+	guid, offset, err := readString(payload, offset)
 	if err != nil {
 		return nil, err
 	}
 
+	var receipt string
+	if withReceipt {
+		receipt, offset, err = readString(payload, offset)
+		if err != nil || receipt == "" {
+			return nil, errors.New("missing receipt")
+		}
+	}
+	if offset != len(payload) {
+		return nil, errors.New("unexpected delete data")
+	}
 	return &DeleteMessageRequest{
+		Receipt:   receipt,
 		QueueName: queueName,
 		GUID:      guid,
 	}, nil

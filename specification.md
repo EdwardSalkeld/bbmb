@@ -26,6 +26,26 @@ delete should take id and queue and return some success status
 don't make anything about the server configurable yet. that can come later
 pick a port and hardcode it
 
+## Delivery receipts
+
+All strings use a big-endian uint32 byte count followed by UTF-8 bytes.
+Timeouts are big-endian uint32 seconds. Responses echo the command byte.
+
+- 0x05 PICKUP_WITH_RECEIPT takes the same queue, visibility timeout and optional
+  wait as 0x03. Success returns status byte 0x00, GUID, content, checksum and
+  an opaque nonempty receipt, in that order. Empty returns 0x01 alone.
+- 0x06 ACKNOWLEDGE takes queue, GUID and receipt. Success returns 0x00.
+  Missing messages, expired or mismatched receipts and repeated acknowledgements
+  return 0x02. Malformed acknowledgement frames with missing or empty receipts
+  return 0x05 and never delete a message.
+
+Every 0x05 delivery gets a fresh receipt. Persist it with the lease and
+validate it under the queue lock before deletion, including the deadline
+even when the timeout scanner has not run. A 0x04 delete returns 0x02 for a
+protected message, including while it awaits redelivery. A subsequent 0x03
+pickup restores legacy GUID-only deletion. Legacy requests and responses
+otherwise keep their existing format. Upgrade brokers before consumers.
+
 ## observability
 
 the server should expose prometheus style stats

@@ -49,10 +49,18 @@ func (q *Queue) Pickup(timeoutSeconds int) (*Message, error) {
 }
 
 func (q *Queue) PickupWithWait(timeoutSeconds int, waitSeconds int) (*Message, error) {
+	return q.pickup(timeoutSeconds, waitSeconds, false)
+}
+
+func (q *Queue) PickupWithReceipt(timeoutSeconds, waitSeconds int) (*Message, error) {
+	return q.pickup(timeoutSeconds, waitSeconds, true)
+}
+
+func (q *Queue) pickup(timeoutSeconds, waitSeconds int, withReceipt bool) (*Message, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
-	if msg, err := q.pickupAvailableLocked(timeoutSeconds); err != ErrQueueEmpty {
+	if msg, err := q.pickupAvailableLocked(timeoutSeconds, withReceipt); err != ErrQueueEmpty {
 		return msg, err
 	}
 
@@ -76,18 +84,35 @@ func (q *Queue) PickupWithWait(timeoutSeconds int, waitSeconds int) (*Message, e
 		q.cond.Wait()
 		timer.Stop()
 
-		if msg, err := q.pickupAvailableLocked(timeoutSeconds); err != ErrQueueEmpty {
+		if msg, err := q.pickupAvailableLocked(timeoutSeconds, withReceipt); err != ErrQueueEmpty {
 			return msg, err
 		}
 	}
 }
 
 func (q *Queue) Delete(id string) error {
+	return q.remove(id, "")
+}
+
+func (q *Queue) Acknowledge(id, receipt string) error {
+	if receipt == "" {
+		return ErrMessageNotFound
+	}
+	return q.remove(id, receipt)
+}
+
+func (q *Queue) remove(id, receipt string) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
 	for i, msg := range q.messages {
 		if msg.ID == id {
+			if msg.Receipt != receipt {
+				return ErrMessageNotFound
+			}
+			if receipt != "" && (msg.State != StatePickedUp || !time.Now().Before(msg.TimeoutAt)) {
+				return ErrMessageNotFound
+			}
 			if q.db != nil {
 				if err := q.removeMessage(msg); err != nil {
 					return err
@@ -145,18 +170,29 @@ func (q *Queue) Name() string {
 	return q.name
 }
 
-func (q *Queue) pickupAvailableLocked(timeoutSeconds int) (*Message, error) {
+func (q *Queue) pickupAvailableLocked(timeoutSeconds int, withReceipt bool) (*Message, error) {
 	for _, msg := range q.messages {
 		if msg.State == StateAvailable {
+			var receipt string
+			if withReceipt {
+				var err error
+				receipt, err = generateGUID()
+				if err != nil {
+					return nil, err
+				}
+			}
 			deadline := time.Now().Add(time.Duration(timeoutSeconds) * time.Second)
 			if q.db != nil {
-				if err := q.storeLease(msg, deadline); err != nil {
+				if err := q.storeLease(msg, deadline, receipt); err != nil {
 					return nil, err
 				}
 			}
 			msg.State = StatePickedUp
 			msg.TimeoutAt = deadline
-			return msg, nil
+			msg.Receipt = receipt
+			// Redelivery must never change a receipt already handed to another worker.
+			delivery := *msg
+			return &delivery, nil
 		}
 	}
 	return nil, ErrQueueEmpty
