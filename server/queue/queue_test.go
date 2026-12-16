@@ -99,20 +99,55 @@ func TestQueueRequeueTimedOut(t *testing.T) {
 	msg, _ := NewMessage("message", "check")
 	q.Add(msg)
 
-	pickedMsg, _ := q.Pickup(1)
-	pickedMsg.TimeoutAt = time.Now().Add(-1 * time.Second)
+	q.Pickup(0)
 
 	count := q.RequeueTimedOut()
 	if count != 1 {
 		t.Errorf("Expected 1 message to be requeued, got %d", count)
 	}
 
-	if pickedMsg.State != StateAvailable {
+	if msg.State != StateAvailable {
 		t.Error("Timed out message should be back to StateAvailable")
 	}
 
 	if q.AvailableCount() != 1 {
 		t.Errorf("Expected 1 available message after requeue, got %d", q.AvailableCount())
+	}
+}
+
+func TestReceiptOwnership(t *testing.T) {
+	q := NewQueue("jobs")
+	msg, _ := NewMessage("work", "check")
+	q.Add(msg)
+	first, err := q.PickupWithReceipt(0, 0)
+	if err != nil || first.Receipt == "" {
+		t.Fatalf("first pickup: %v %v", first, err)
+	}
+	// Expiry is enforced even before the periodic scanner runs.
+	if err := q.Acknowledge(first.ID, first.Receipt); err != ErrMessageNotFound {
+		t.Fatalf("expired receipt: %v", err)
+	}
+	q.RequeueTimedOut()
+	if err := q.Delete(first.ID); err != ErrMessageNotFound {
+		t.Fatalf("legacy delete after expiry: %v", err)
+	}
+	second, err := q.PickupWithReceipt(60, 0)
+	if err != nil || second.ID != first.ID || second.Receipt == first.Receipt {
+		t.Fatalf("redelivery: %v %v", second, err)
+	}
+	for _, receipt := range []string{"", first.Receipt, "wrong"} {
+		if err := q.Acknowledge(second.ID, receipt); err != ErrMessageNotFound {
+			t.Fatalf("accepted invalid receipt: %v", err)
+		}
+	}
+	if err := q.Delete(second.ID); err != ErrMessageNotFound {
+		t.Fatalf("legacy delete: %v", err)
+	}
+	if err := q.Acknowledge(second.ID, second.Receipt); err != nil {
+		t.Fatal(err)
+	}
+	if q.Size() != 0 {
+		t.Fatal("acknowledged message retained")
 	}
 }
 

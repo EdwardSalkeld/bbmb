@@ -71,6 +71,10 @@ func leaseKey(seq uint64) []byte {
 	return binary.BigEndian.AppendUint64([]byte{'l'}, seq)
 }
 
+func receiptKey(seq uint64) []byte {
+	return binary.BigEndian.AppendUint64([]byte{'r'}, seq)
+}
+
 func (q *Queue) restore(b *bolt.Bucket) error {
 	now := time.Now()
 	c := b.Cursor()
@@ -83,6 +87,7 @@ func (q *Queue) restore(b *bolt.Bucket) error {
 			return err
 		}
 		msg.seq = binary.BigEndian.Uint64(k[1:])
+		msg.Receipt = string(b.Get(receiptKey(msg.seq)))
 		if lease := b.Get(leaseKey(msg.seq)); lease != nil {
 			if err := msg.TimeoutAt.UnmarshalBinary(lease); err != nil {
 				return err
@@ -112,13 +117,23 @@ func (q *Queue) storeMessage(msg *Message) error {
 	})
 }
 
-func (q *Queue) storeLease(msg *Message, deadline time.Time) error {
+func (q *Queue) storeLease(msg *Message, deadline time.Time, receipt string) error {
 	data, err := deadline.MarshalBinary()
 	if err != nil {
 		return err
 	}
 	return q.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket(queueKey(q.name)).Put(leaseKey(msg.seq), data)
+		b := tx.Bucket(queueKey(q.name))
+		if err := b.Put(leaseKey(msg.seq), data); err != nil {
+			return err
+		}
+		if receipt != "" {
+			return b.Put(receiptKey(msg.seq), []byte(receipt))
+		}
+		if msg.Receipt != "" {
+			return b.Delete(receiptKey(msg.seq))
+		}
+		return nil
 	})
 }
 
@@ -127,6 +142,11 @@ func (q *Queue) removeMessage(msg *Message) error {
 		b := tx.Bucket(queueKey(q.name))
 		if err := b.Delete(leaseKey(msg.seq)); err != nil {
 			return err
+		}
+		if msg.Receipt != "" {
+			if err := b.Delete(receiptKey(msg.seq)); err != nil {
+				return err
+			}
 		}
 		return b.Delete(messageKey(msg.seq))
 	})
