@@ -8,7 +8,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from bbmb_client.client import Client, QueueEmptyError
+from bbmb_client.client import Client, NotFoundError, QueueEmptyError
 
 
 def free_port():
@@ -52,6 +52,38 @@ class RestartTest(unittest.TestCase):
         self.process.kill()
         self.process.wait(timeout=5)
         return self.start()
+
+    def test_receipts_survive_restart(self):
+        client = self.start()
+        guid = client.add_message("jobs", "work")
+        first = client.pickup_with_receipt("jobs", 0)
+        client = self.restart()
+        second = client.pickup_with_receipt("jobs", 60, 1)
+        self.assertEqual(first.guid, guid)
+        self.assertEqual(second.guid, guid)
+        self.assertNotEqual(first.receipt, second.receipt)
+
+        client = self.restart()
+        with self.assertRaises(NotFoundError):
+            client.acknowledge("jobs", guid, first.receipt)
+        with self.assertRaises(NotFoundError):
+            client.delete_message("jobs", guid)
+        with self.assertRaises(QueueEmptyError):
+            client.pickup_message("jobs")
+        client.acknowledge("jobs", guid, second.receipt)
+        client = self.restart()
+        with self.assertRaises(NotFoundError):
+            client.acknowledge("jobs", guid, second.receipt)
+
+        # An old worker can still take over an expired delivery.
+        guid = client.add_message("jobs", "legacy")
+        expired = client.pickup_with_receipt("jobs", 0)
+        client = self.restart()
+        self.assertEqual(client.pickup_message("jobs").guid, guid)
+        client = self.restart()
+        with self.assertRaises(NotFoundError):
+            client.acknowledge("jobs", guid, expired.receipt)
+        client.delete_message("jobs", guid)
 
     def test_restart(self):
         client = self.start()

@@ -8,10 +8,12 @@ import (
 type CommandType byte
 
 const (
-	CmdEnsureQueue   CommandType = 0x01
-	CmdAddMessage    CommandType = 0x02
-	CmdPickupMessage CommandType = 0x03
-	CmdDeleteMessage CommandType = 0x04
+	CmdEnsureQueue       CommandType = 0x01
+	CmdAddMessage        CommandType = 0x02
+	CmdPickupMessage     CommandType = 0x03
+	CmdDeleteMessage     CommandType = 0x04
+	CmdPickupWithReceipt CommandType = 0x05
+	CmdAcknowledge       CommandType = 0x06
 )
 
 type StatusCode byte
@@ -144,35 +146,27 @@ func decodeAddMessageResponse(payload []byte) (StatusCode, string, error) {
 	return status, guid, nil
 }
 
-func decodePickupMessageResponse(payload []byte) (StatusCode, string, string, string, error) {
-	if len(payload) < 1 {
-		return 0, "", "", "", io.ErrUnexpectedEOF
+func decodePickupMessageResponse(payload []byte, withReceipt bool) (StatusCode, *Delivery, error) {
+	status, err := decodeStatusResponse(payload)
+	if err != nil || status != StatusOK {
+		return status, nil, err
 	}
-
-	status := StatusCode(payload[0])
-	if status != StatusOK {
-		return status, "", "", "", nil
+	var d Delivery
+	fields := []*string{&d.GUID, &d.Content, &d.Checksum}
+	if withReceipt {
+		fields = append(fields, &d.Receipt)
 	}
-
 	offset := 1
-	guid, newOffset, err := readString(payload, offset)
-	if err != nil {
-		return 0, "", "", "", err
+	for _, field := range fields {
+		*field, offset, err = readString(payload, offset)
+		if err != nil {
+			return 0, nil, err
+		}
 	}
-	offset = newOffset
-
-	content, newOffset, err := readString(payload, offset)
-	if err != nil {
-		return 0, "", "", "", err
+	if withReceipt && d.Receipt == "" {
+		return 0, nil, io.ErrUnexpectedEOF
 	}
-	offset = newOffset
-
-	checksum, _, err := readString(payload, offset)
-	if err != nil {
-		return 0, "", "", "", err
-	}
-
-	return status, guid, content, checksum, nil
+	return status, &d, nil
 }
 
 func decodeStatusResponse(payload []byte) (StatusCode, error) {

@@ -146,6 +146,32 @@ BBMB uses a simple binary protocol over TCP:
 2. **ADD_MESSAGE (0x02)** - Add message to queue (returns GUID)
 3. **PICKUP_MESSAGE (0x03)** - Get message from queue with visibility timeout and optional long-poll wait
 4. **DELETE_MESSAGE (0x04)** - Delete message by GUID
+5. **PICKUP_WITH_RECEIPT (0x05)** - Pick up a message with a fresh delivery receipt
+6. **ACKNOWLEDGE (0x06)** - Delete only the current delivery using its receipt
+
+### Delivery receipts
+
+Upgrade the broker first. Existing clients and CLIs can continue using
+`0x03` and `0x04`. New workers should use the following pair of calls.
+
+```python
+job = client.pickup_with_receipt("jobs", timeout_seconds=60, wait_seconds=5)
+process(job.content)
+client.acknowledge("jobs", job.guid, job.receipt)
+```
+
+In Go use `PickupWithReceipt("jobs", 60, 5)` and
+`Acknowledge("jobs", job.GUID, job.Receipt)`. Handle pickup errors before
+processing. Acknowledgement can use a different connection.
+
+The GUID stays the same across retries. Each receipt belongs to one delivery
+and survives a broker restart until its original deadline. Choose a positive
+visibility timeout long enough for processing. A zero timeout expires immediately.
+A stale receipt returns `NotFound`, as does a GUID-only delete against a
+receipt-protected message. Never retry a failed acknowledgement as a legacy
+delete. A later legacy pickup restores GUID-only semantics for that delivery,
+so migrate all workers to protect every delivery. Processing must still be
+idempotent if a lease expires or a reply is lost.
 
 ### Pickup Timeouts
 
