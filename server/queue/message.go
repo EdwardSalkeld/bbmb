@@ -14,14 +14,13 @@ const (
 )
 
 type Message struct {
-	seq           uint64
-	Receipt       string
-	ID            string
-	Content       string
-	Checksum      string
-	State         MessageState
-	TimeoutAt     time.Time
-	OriginalIndex int
+	seq       uint64
+	Receipt   string
+	ID        string
+	Content   string
+	Checksum  string
+	State     MessageState
+	TimeoutAt time.Time
 }
 
 func NewMessage(content, checksum string) (*Message, error) {
