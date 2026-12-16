@@ -8,7 +8,6 @@ import (
 
 var (
 	ErrMessageTooLarge = errors.New("message too large")
-	ErrInvalidCommand  = errors.New("invalid command type")
 )
 
 func ReadFrame(r io.Reader) (CommandType, []byte, error) {

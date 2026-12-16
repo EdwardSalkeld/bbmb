@@ -2,6 +2,7 @@ import hashlib
 import socket
 import struct
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 
 class BBMBError(Exception):
@@ -59,9 +60,18 @@ class Message:
 
 class Client:
     def __init__(self, address: str = "localhost:9876"):
-        parts = address.split(":")
-        self.host = parts[0]
-        self.port = int(parts[1]) if len(parts) > 1 else 9876
+        parsed = urlsplit("//" + address)
+        if (
+            not parsed.hostname
+            or parsed.username is not None
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+            or address.endswith(":")
+        ):
+            raise ValueError("Expected a host and optional port, e.g. [::1]:9876")
+        self.host = parsed.hostname
+        self.port = parsed.port if parsed.port is not None else 9876
         self.sock: socket.socket | None = None
 
     def _require_socket(self) -> socket.socket:
@@ -70,8 +80,7 @@ class Client:
         return self.sock
 
     def connect(self):
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.sock.connect((self.host, self.port))
+        self.sock = socket.create_connection((self.host, self.port))
 
     def close(self):
         if self.sock:

@@ -1,4 +1,5 @@
 import hashlib
+import socket
 import struct
 import unittest
 from unittest.mock import patch
@@ -12,6 +13,36 @@ from bbmb_client.client import (
 
 
 class ClientTests(unittest.TestCase):
+    def test_broker_addresses(self):
+        for address, host, port in [
+            ("localhost", "localhost", 9876),
+            ("broker.local:9000", "broker.local", 9000),
+            ("127.0.0.1:9001", "127.0.0.1", 9001),
+            ("[::1]", "::1", 9876),
+            ("[2001:db8::1]:9002", "2001:db8::1", 9002),
+        ]:
+            with self.subTest(address=address):
+                client = Client(address)
+                self.assertEqual((client.host, client.port), (host, port))
+
+    def test_invalid_broker_addresses(self):
+        for address in ("::1", "[::1", "host:", "host:65536", "host/path", "user@host"):
+            with self.subTest(address=address), self.assertRaises(ValueError):
+                Client(address)
+
+    @unittest.skipUnless(socket.has_ipv6, "IPv6 unavailable")
+    def test_connect_ipv6(self):
+        try:
+            listener = socket.create_server(("::1", 0), family=socket.AF_INET6)
+        except OSError as error:
+            self.skipTest(f"IPv6 loopback unavailable: {error}")
+        with listener, Client(f"[::1]:{listener.getsockname()[1]}") as client:
+            listener.settimeout(2)
+            peer, _ = listener.accept()
+            with peer:
+                peer.sendall(b"hello")
+                self.assertEqual(client._recv_exactly(5), b"hello")
+
     def test_string_round_trip(self):
         client = Client()
         encoded = client._write_string("hello")

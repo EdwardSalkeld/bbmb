@@ -152,31 +152,48 @@ func TestReceiptOwnership(t *testing.T) {
 }
 
 func TestQueueConcurrency(t *testing.T) {
+	const total, pickups = 100, 50
 	q := NewQueue("test-queue")
+	results := make(chan string, pickups)
+	var wg sync.WaitGroup
+	for range pickups {
+		wg.Go(func() {
+			msg, err := q.PickupWithWait(30, 5)
+			if err != nil {
+				t.Errorf("pickup: %v", err)
+				return
+			}
+			results <- msg.ID
+		})
+	}
 
-	done := make(chan bool)
-
-	go func() {
-		for i := 0; i < 100; i++ {
-			msg, _ := NewMessage("message", "check")
-			q.Add(msg)
+	pending := make(map[string]bool, total)
+	for range total {
+		msg, err := NewMessage("message", "check")
+		if err != nil {
+			t.Fatal(err)
 		}
-		done <- true
-	}()
-
-	go func() {
-		for i := 0; i < 50; i++ {
-			q.Pickup(10)
-			time.Sleep(1 * time.Millisecond)
+		pending[msg.ID] = true
+		if err := q.Add(msg); err != nil {
+			t.Fatal(err)
 		}
-		done <- true
-	}()
-
-	<-done
-	<-done
-
-	if q.Size() < 50 {
-		t.Error("Queue should have at least 50 messages after concurrent operations")
+	}
+	wg.Wait()
+	close(results)
+	for id := range results {
+		if !pending[id] {
+			t.Fatalf("duplicate or unknown pickup %q", id)
+		}
+		delete(pending, id)
+	}
+	if len(pending) != total-pickups {
+		t.Errorf("got %d distinct pickups, want %d", total-len(pending), pickups)
+	}
+	if got := q.Size(); got != total {
+		t.Errorf("size = %d, want %d", got, total)
+	}
+	if got := q.AvailableCount(); got != total-pickups {
+		t.Errorf("available = %d, want %d", got, total-pickups)
 	}
 }
 

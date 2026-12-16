@@ -80,6 +80,10 @@ go build -o bbmb-client ./cmd
 
 ### Using the Python Client
 
+Use a hostname, IPv4 address or bracketed IPv6 address with an optional port.
+For example, use `Client("[::1]:9876")` or pass `--server '[::1]:9876'` to the CLI.
+The default port is 9876.
+
 ```bash
 cd python-client
 python -m venv .venv
