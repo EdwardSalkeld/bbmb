@@ -20,6 +20,8 @@ const (
 )
 
 type config struct {
+	DB             string
+	Sync           bool
 	TCPAddress     string
 	MetricsAddress string
 }
@@ -32,7 +34,11 @@ func main() {
 
 	log.Println("Starting BBMB server...")
 
-	manager := queue.NewManager()
+	manager, err := queue.OpenManager(cfg.DB, cfg.Sync)
+	if err != nil {
+		log.Fatalf("Open %s: %v", cfg.DB, err)
+	}
+	defer manager.Close()
 	collector := metrics.NewCollector(manager)
 
 	manager.SetTimeoutCallback(func(count int) {
@@ -55,6 +61,8 @@ func main() {
 func parseConfig(fs *flag.FlagSet, args []string) (config, error) {
 	fs.SetOutput(io.Discard)
 
+	db := fs.String("db", "bbmb.db", "queue database path")
+	syncWrites := fs.Bool("sync", false, "sync database writes to disk before replying")
 	port := fs.Int("port", DefaultTCPPort, "TCP port for the BBMB broker")
 	metricsPort := fs.Int("metrics-port", DefaultMetricsPort, "HTTP port for the Prometheus metrics endpoint")
 
@@ -70,6 +78,7 @@ func parseConfig(fs *flag.FlagSet, args []string) (config, error) {
 	}
 
 	return config{
+		DB: *db, Sync: *syncWrites,
 		TCPAddress:     addressForPort(*port),
 		MetricsAddress: addressForPort(*metricsPort),
 	}, nil

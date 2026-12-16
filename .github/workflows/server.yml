@@ -33,6 +33,7 @@ jobs:
       working-directory: ./server
       run: |
         go test -v ./...
+        PYTHONPATH=../python-client python3 test_restart.py
         go test -v -coverprofile=coverage.out ./protocol ./queue ./metrics
 
     - name: Display coverage

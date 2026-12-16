@@ -28,6 +28,34 @@ The server listens on:
 - **TCP port 9876** - message broker protocol
 - **HTTP port 9877** - Prometheus metrics endpoint
 
+### Restarting and backing up BBMB
+
+BBMB creates `bbmb.db` in its working directory (mode `0600`, under
+`/var/lib/bbmb` with the supplied systemd unit). Use `--db=/absolute/path`
+to choose a stable location. Give the broker a private, writable directory
+on a persistent local filesystem. Only one broker can open a file at a time.
+A missing file starts an empty broker. Drain older in-memory brokers before
+upgrading because their queues cannot be recovered once stopped.
+
+The server loads all pending messages into memory before listening. Each
+enqueue, pickup and delete commits a bbolt transaction before success.
+By default the OS flushes writes asynchronously. A broker process crash or
+restart preserves acknowledged changes, but a host crash or power loss can
+lose writes or corrupt the file. Use `--sync` to flush each transaction to
+disk before replying, at the cost of extra write latency.
+
+A lease keeps its original deadline across restarts. Downtime counts toward
+the timeout. Expired messages return to their original FIFO positions.
+Delivery is at least once. A worker can finish work and crash before deleting
+the message, and retrying an enqueue after a lost reply can create a second
+GUID. Deduplicate by application job ID and make side effects idempotent.
+
+Open or recovery errors stop startup. Failed writes return an internal error.
+If the disk fills or storage fails, stop the broker, fix storage and check
+the database before retrying. For backup or restore, stop BBMB and copy the
+whole file, preserving ownership and permissions. Restoring an older copy
+can replay deleted jobs and omit newer ones.
+
 ### Using the Go Client
 
 ```bash
@@ -182,7 +210,7 @@ python-client/
 ## Design Decisions
 
 - **1MB message size limit** to prevent memory exhaustion
-- **In-memory only** (no persistence yet, architecture supports future addition)
+- **Persistent queues** with in-memory delivery and an embedded bbolt database
 - **FIFO ordering** maintained even after timeout/requeue
 - **Atomic pickup** - messages locked while picked up
 - **Long-poll pickup support** with backward-compatible wire format (`wait=0` remains non-blocking)

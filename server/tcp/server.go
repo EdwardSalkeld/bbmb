@@ -93,7 +93,10 @@ func (s *Server) handleEnsureQueue(payload []byte) []byte {
 		})
 	}
 
-	s.manager.EnsureQueue(req.QueueName)
+	if err := s.manager.EnsureQueue(req.QueueName); err != nil {
+		log.Printf("Queue write failed: %v", err)
+		return protocol.EncodeEnsureQueueResponse(&protocol.EnsureQueueResponse{Status: protocol.StatusInternalError})
+	}
 
 	return protocol.EncodeEnsureQueueResponse(&protocol.EnsureQueueResponse{
 		Status: protocol.StatusOK,
@@ -125,7 +128,10 @@ func (s *Server) handleAddMessage(payload []byte) []byte {
 
 	q, exists := s.manager.GetQueue(req.QueueName)
 	if !exists {
-		s.manager.EnsureQueue(req.QueueName)
+		if err := s.manager.EnsureQueue(req.QueueName); err != nil {
+			log.Printf("Queue write failed: %v", err)
+			return protocol.EncodeAddMessageResponse(&protocol.AddMessageResponse{Status: protocol.StatusInternalError})
+		}
 		q, _ = s.manager.GetQueue(req.QueueName)
 	}
 
@@ -136,7 +142,10 @@ func (s *Server) handleAddMessage(payload []byte) []byte {
 		})
 	}
 
-	q.Add(msg)
+	if err := q.Add(msg); err != nil {
+		log.Printf("Queue write failed: %v", err)
+		return protocol.EncodeAddMessageResponse(&protocol.AddMessageResponse{Status: protocol.StatusInternalError})
+	}
 	s.collector.IncrMessagesAdded()
 
 	return protocol.EncodeAddMessageResponse(&protocol.AddMessageResponse{
@@ -179,6 +188,7 @@ func (s *Server) handlePickupMessage(payload []byte) []byte {
 		})
 	}
 	if err != nil {
+		log.Printf("Queue write failed: %v", err)
 		return protocol.EncodePickupMessageResponse(&protocol.PickupMessageResponse{
 			Status: protocol.StatusInternalError,
 		})
@@ -216,6 +226,7 @@ func (s *Server) handleDeleteMessage(payload []byte) []byte {
 		})
 	}
 	if err != nil {
+		log.Printf("Queue write failed: %v", err)
 		return protocol.EncodeDeleteMessageResponse(&protocol.DeleteMessageResponse{
 			Status: protocol.StatusInternalError,
 		})

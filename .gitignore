@@ -16,3 +16,4 @@ __pycache__/
 
 # Local tooling
 .claude/
+/server/bbmb.db
