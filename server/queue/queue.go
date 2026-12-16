@@ -4,6 +4,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 var (
@@ -12,6 +14,7 @@ var (
 )
 
 type Queue struct {
+	db       *bolt.DB
 	name     string
 	messages []*Message
 	mu       sync.Mutex
@@ -27,11 +30,17 @@ func NewQueue(name string) *Queue {
 	return q
 }
 
-func (q *Queue) Add(msg *Message) {
+func (q *Queue) Add(msg *Message) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.db != nil {
+		if err := q.storeMessage(msg); err != nil {
+			return err
+		}
+	}
 	q.messages = append(q.messages, msg)
 	q.cond.Broadcast()
+	return nil
 }
 
 func (q *Queue) Pickup(timeoutSeconds int) (*Message, error) {
@@ -42,8 +51,8 @@ func (q *Queue) PickupWithWait(timeoutSeconds int, waitSeconds int) (*Message, e
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
-	if msg, ok := q.pickupAvailableLocked(timeoutSeconds); ok {
-		return msg, nil
+	if msg, err := q.pickupAvailableLocked(timeoutSeconds); err != ErrQueueEmpty {
+		return msg, err
 	}
 
 	if waitSeconds <= 0 {
@@ -66,8 +75,8 @@ func (q *Queue) PickupWithWait(timeoutSeconds int, waitSeconds int) (*Message, e
 		q.cond.Wait()
 		timer.Stop()
 
-		if msg, ok := q.pickupAvailableLocked(timeoutSeconds); ok {
-			return msg, nil
+		if msg, err := q.pickupAvailableLocked(timeoutSeconds); err != ErrQueueEmpty {
+			return msg, err
 		}
 	}
 }
@@ -78,6 +87,11 @@ func (q *Queue) Delete(id string) error {
 
 	for i, msg := range q.messages {
 		if msg.ID == id {
+			if q.db != nil {
+				if err := q.removeMessage(msg); err != nil {
+					return err
+				}
+			}
 			q.messages = append(q.messages[:i], q.messages[i+1:]...)
 			return nil
 		}
@@ -130,13 +144,19 @@ func (q *Queue) Name() string {
 	return q.name
 }
 
-func (q *Queue) pickupAvailableLocked(timeoutSeconds int) (*Message, bool) {
+func (q *Queue) pickupAvailableLocked(timeoutSeconds int) (*Message, error) {
 	for _, msg := range q.messages {
 		if msg.State == StateAvailable {
+			deadline := time.Now().Add(time.Duration(timeoutSeconds) * time.Second)
+			if q.db != nil {
+				if err := q.storeLease(msg, deadline); err != nil {
+					return nil, err
+				}
+			}
 			msg.State = StatePickedUp
-			msg.TimeoutAt = time.Now().Add(time.Duration(timeoutSeconds) * time.Second)
-			return msg, true
+			msg.TimeoutAt = deadline
+			return msg, nil
 		}
 	}
-	return nil, false
+	return nil, ErrQueueEmpty
 }

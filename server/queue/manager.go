@@ -3,9 +3,12 @@ package queue
 import (
 	"sync"
 	"time"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 type Manager struct {
+	db              *bolt.DB
 	queues          map[string]*Queue
 	mu              sync.RWMutex
 	timeoutCallback func(int)
@@ -21,13 +24,21 @@ func (m *Manager) SetTimeoutCallback(cb func(int)) {
 	m.timeoutCallback = cb
 }
 
-func (m *Manager) EnsureQueue(name string) {
+func (m *Manager) EnsureQueue(name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if _, exists := m.queues[name]; !exists {
-		m.queues[name] = NewQueue(name)
+		q := NewQueue(name)
+		q.db = m.db
+		if q.db != nil {
+			if err := q.create(); err != nil {
+				return err
+			}
+		}
+		m.queues[name] = q
 	}
+	return nil
 }
 
 func (m *Manager) GetQueue(name string) (*Queue, bool) {
