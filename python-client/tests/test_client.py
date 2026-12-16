@@ -82,16 +82,16 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(BBMBError):
             client._read_string(b"\x00\x00\x00\x05ab", 0)
 
-    def test_pickup_payload_defaults_to_legacy_shape(self):
+    def test_pickup_payload_without_wait(self):
         client = Client()
         written = {}
         client._write_frame = lambda cmd, payload: written.update(
             {"cmd": cmd, "payload": payload}
         )
-        client._read_frame = lambda: (0x03, b"\x01")
+        client._read_frame = lambda: (0x05, b"\x01")
 
         with self.assertRaises(BBMBError):
-            client.pickup_message("q", 30)
+            client.pickup_with_receipt("q", 30)
 
         expected = client._write_string("q") + struct.pack(">I", 30)
         self.assertEqual(expected, written["payload"])
@@ -102,10 +102,10 @@ class ClientTests(unittest.TestCase):
         client._write_frame = lambda cmd, payload: written.update(
             {"cmd": cmd, "payload": payload}
         )
-        client._read_frame = lambda: (0x03, b"\x01")
+        client._read_frame = lambda: (0x05, b"\x01")
 
         with self.assertRaises(BBMBError):
-            client.pickup_message("q", 30, wait_seconds=5)
+            client.pickup_with_receipt("q", 30, wait_seconds=5)
 
         expected = (
             client._write_string("q") + struct.pack(">I", 30) + struct.pack(">I", 5)
