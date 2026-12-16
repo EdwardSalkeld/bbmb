@@ -1,5 +1,7 @@
+import hashlib
 import struct
 import unittest
+from unittest.mock import patch
 
 from bbmb_client.client import (
     MAX_MESSAGE_SIZE,
@@ -28,6 +30,21 @@ class ClientTests(unittest.TestCase):
         client = Client()
         with self.assertRaises(MessageTooLargeError):
             client.add_message("queue", "x" * (MAX_MESSAGE_SIZE + 1))
+
+    def test_add_message_utf8_byte_limit(self):
+        client = Client()
+        content = "é" * (MAX_MESSAGE_SIZE // 2)
+        response = (0x02, b"\x00" + client._write_string("id"))
+        with patch.object(client, "_write_frame") as write, patch.object(
+            client, "_read_frame", return_value=response
+        ):
+            self.assertEqual(client.add_message("q", content), "id")
+            with self.assertRaises(MessageTooLargeError):
+                client.add_message("q", content + "x")
+
+        checksum = hashlib.sha256(content.encode()).hexdigest()
+        expected = b"".join(map(client._write_string, ("q", content, checksum)))
+        write.assert_called_once_with(0x02, expected)
 
     def test_read_string_rejects_truncated_data(self):
         client = Client()

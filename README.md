@@ -154,6 +154,10 @@ Pickup now has two independent timeout dimensions:
 - `timeout_seconds`: message visibility timeout after successful pickup. If not deleted before this timeout, the message becomes available again.
 - `wait_seconds`: long-poll wait timeout while queue is empty. If no message arrives before this timeout, pickup returns `empty`.
 
+Call `ensure_queue` before long polling if the producer may not have created
+the queue yet. Pickup on a missing queue returns `empty` immediately, even
+with a positive `wait_seconds`, and leaves the queue uncreated.
+
 Protocol compatibility:
 - Legacy pickup payloads (`queue_name + timeout_seconds`) remain supported and are interpreted as `wait_seconds=0`.
 - Extended pickup payloads (`queue_name + timeout_seconds + wait_seconds`) enable long polling.

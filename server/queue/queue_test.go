@@ -221,3 +221,20 @@ func TestQueuePickupWithWaitMultipleWaiters(t *testing.T) {
 		}
 	}
 }
+
+func TestDeleteClearsUnusedSlot(t *testing.T) {
+	q := NewQueue("jobs")
+	first, _ := NewMessage("first", "check")
+	last, _ := NewMessage("last", "check")
+	q.Add(first)
+	q.Add(last)
+	backing := q.messages
+	for _, msg := range []*Message{first, last} {
+		if err := q.Delete(msg.ID); err != nil {
+			t.Fatal(err)
+		}
+		if backing[q.Size()] != nil {
+			t.Fatalf("unused slot still referenced after deleting %s", msg.Content)
+		}
+	}
+}

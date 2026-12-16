@@ -111,7 +111,9 @@ class Client:
         return data
 
     def _write_string(self, s: str) -> bytes:
-        encoded = s.encode("utf-8")
+        return self._write_bytes(s.encode("utf-8"))
+
+    def _write_bytes(self, encoded: bytes) -> bytes:
         return struct.pack(">I", len(encoded)) + encoded
 
     def _read_string(self, data: bytes, offset: int) -> tuple[str, int]:
@@ -140,13 +142,14 @@ class Client:
             raise BBMBError(f"Ensure queue failed with status: {status}")
 
     def add_message(self, queue_name: str, content: str) -> str:
-        if len(content) > MAX_MESSAGE_SIZE:
+        encoded = content.encode("utf-8")
+        if len(encoded) > MAX_MESSAGE_SIZE:
             raise MessageTooLargeError("Message exceeds 1MB limit")
 
-        checksum = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        checksum = hashlib.sha256(encoded).hexdigest()
 
         payload = self._write_string(queue_name)
-        payload += self._write_string(content)
+        payload += self._write_bytes(encoded)
         payload += self._write_string(checksum)
 
         self._write_frame(CommandType.ADD_MESSAGE, payload)
