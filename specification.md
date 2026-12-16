@@ -6,7 +6,7 @@ api calls will be limited to:
 - ensure queue exists
 - add to queue
 - pick up from queue
-- delete from queue
+- acknowledge a delivery
 
 queues are simply string names
 messages are arbitrary text data, the broker is agnostic about the content
@@ -19,9 +19,9 @@ there is no authentication of clients
 
 the api is to be tcp buffer based, not http.
 add should be content, queue name and a checksum
-pick up should be queue name + visibility timeout, and may include an optional long-poll wait timeout; it returns id, content and checksum
+pick up should be queue name + visibility timeout, and may include an optional long-poll wait timeout; it returns id, content, checksum and receipt
 long polling waits only on existing queues. pickup on a missing queue returns empty immediately without creating it.
-delete should take id and queue and return some success status
+acknowledgement requires queue, id and the current delivery receipt
 
 don't make anything about the server configurable yet. that can come later
 pick a port and hardcode it
@@ -31,8 +31,8 @@ pick a port and hardcode it
 All strings use a big-endian uint32 byte count followed by UTF-8 bytes.
 Timeouts are big-endian uint32 seconds. Responses echo the command byte.
 
-- 0x05 PICKUP_WITH_RECEIPT takes the same queue, visibility timeout and optional
-  wait as 0x03. Success returns status byte 0x00, GUID, content, checksum and
+- 0x05 PICKUP_WITH_RECEIPT takes queue, visibility timeout and optional
+  wait (default zero). Success returns status byte 0x00, GUID, content, checksum and
   an opaque nonempty receipt, in that order. Empty returns 0x01 alone.
 - 0x06 ACKNOWLEDGE takes queue, GUID and receipt. Success returns 0x00.
   Missing messages, expired or mismatched receipts and repeated acknowledgements
@@ -41,10 +41,12 @@ Timeouts are big-endian uint32 seconds. Responses echo the command byte.
 
 Every 0x05 delivery gets a fresh receipt. Persist it with the lease and
 validate it under the queue lock before deletion, including the deadline
-even when the timeout scanner has not run. A 0x04 delete returns 0x02 for a
-protected message, including while it awaits redelivery. A subsequent 0x03
-pickup restores legacy GUID-only deletion. Legacy requests and responses
-otherwise keep their existing format. Upgrade brokers before consumers.
+even when the timeout scanner has not run.
+
+Commands 0x03 and 0x04 are reserved. Either closes the connection without
+mutating queue state. On upgrade, v15 leases without receipts retain their
+deadlines and become eligible for 0x05 pickup on expiry. Existing receipts
+remain valid until their deadlines. Migrate consumers on v15 before upgrading.
 
 ## observability
 

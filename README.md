@@ -74,8 +74,8 @@ go build -o bbmb-client ./cmd
 # Long-poll for up to 5 seconds when queue is empty
 ./bbmb-client pickup --queue=myqueue --timeout=30 --wait=5
 
-# Delete a message
-./bbmb-client delete --queue=myqueue --guid=<message-id>
+# Acknowledge using both values printed by pickup
+./bbmb-client delete --queue=myqueue --guid="$GUID" --receipt="$RECEIPT"
 ```
 
 ### Using the Python Client
@@ -103,8 +103,8 @@ python cli.py pickup --queue=myqueue --timeout=30
 # Long-poll for up to 5 seconds when queue is empty
 python cli.py pickup --queue=myqueue --timeout=30 --wait=5
 
-# Delete a message
-python cli.py delete --queue=myqueue --guid=<message-id>
+# Acknowledge using both values printed by pickup
+python cli.py delete --queue=myqueue --guid="$GUID" --receipt="$RECEIPT"
 ```
 
 ### Using as a Library
@@ -119,10 +119,17 @@ if err := c.Connect(); err != nil {
 }
 defer c.Close()
 
-guid, err := c.AddMessage("myqueue", "Hello, World!")
-msg, err := c.PickupMessage("myqueue", 30)      // wait defaults to 0
-msg, err := c.PickupMessage("myqueue", 30, 5)   // wait up to 5 seconds
-err = c.DeleteMessage("myqueue", guid)
+if _, err := c.AddMessage("myqueue", "Hello, World!"); err != nil {
+    log.Fatal(err)
+}
+msg, err := c.PickupWithReceipt("myqueue", 30, 5)
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(msg.Content)
+if err := c.Acknowledge("myqueue", msg.GUID, msg.Receipt); err != nil {
+    log.Fatal(err)
+}
 ```
 
 **Python:**
@@ -130,10 +137,10 @@ err = c.DeleteMessage("myqueue", guid)
 from bbmb_client import Client
 
 with Client("localhost:9876") as client:
-    guid = client.add_message("myqueue", "Hello, World!")
-    msg = client.pickup_message("myqueue", timeout_seconds=30)  # wait defaults to 0
-    msg = client.pickup_message("myqueue", timeout_seconds=30, wait_seconds=5)
-    client.delete_message("myqueue", guid)
+    client.add_message("myqueue", "Hello, World!")
+    msg = client.pickup_with_receipt("myqueue", timeout_seconds=30, wait_seconds=5)
+    print(msg.content)
+    client.acknowledge("myqueue", msg.guid, msg.receipt)
 ```
 
 ## Protocol
@@ -148,34 +155,21 @@ BBMB uses a simple binary protocol over TCP:
 
 1. **ENSURE_QUEUE (0x01)** - Create queue if it doesn't exist
 2. **ADD_MESSAGE (0x02)** - Add message to queue (returns GUID)
-3. **PICKUP_MESSAGE (0x03)** - Get message from queue with visibility timeout and optional long-poll wait
-4. **DELETE_MESSAGE (0x04)** - Delete message by GUID
-5. **PICKUP_WITH_RECEIPT (0x05)** - Pick up a message with a fresh delivery receipt
-6. **ACKNOWLEDGE (0x06)** - Delete only the current delivery using its receipt
+3. **PICKUP_WITH_RECEIPT (0x05)** - Pick up a message with a fresh delivery receipt
+4. **ACKNOWLEDGE (0x06)** - Delete only the current delivery using its receipt
 
 ### Delivery receipts
 
-Upgrade the broker first. Existing clients and CLIs can continue using
-`0x03` and `0x04`. New workers should use the following pair of calls.
+**Breaking change after v15.** Use the receipt methods available in the
+v14+ client libraries or the updated CLIs in this release. Upgrade older
+brokers to v15 first, migrate and drain all old consumers, then upgrade
+the broker beyond v15. See [release notes](RELEASE_NOTES.md).
 
-```python
-job = client.pickup_with_receipt("jobs", timeout_seconds=60, wait_seconds=5)
-process(job.content)
-client.acknowledge("jobs", job.guid, job.receipt)
-```
-
-In Go use `PickupWithReceipt("jobs", 60, 5)` and
-`Acknowledge("jobs", job.GUID, job.Receipt)`. Handle pickup errors before
-processing. Acknowledgement can use a different connection.
-
-The GUID stays the same across retries. Each receipt belongs to one delivery
-and survives a broker restart until its original deadline. Choose a positive
-visibility timeout long enough for processing. A zero timeout expires immediately.
-A stale receipt returns `NotFound`, as does a GUID-only delete against a
-receipt-protected message. Never retry a failed acknowledgement as a legacy
-delete. A later legacy pickup restores GUID-only semantics for that delivery,
-so migrate all workers to protect every delivery. Processing must still be
-idempotent if a lease expires or a reply is lost.
+The GUID stays the same across retries. Each pickup issues a fresh receipt
+that survives reconnection and broker restart until its original deadline.
+Use a positive visibility timeout long enough for processing. A zero timeout
+expires immediately. A stale, expired or repeated acknowledgement returns
+`NotFound`. Keep processing idempotent in case a lease expires or a reply is lost.
 
 ### Pickup Timeouts
 
@@ -189,7 +183,7 @@ the queue yet. Pickup on a missing queue returns `empty` immediately, even
 with a positive `wait_seconds`, and leaves the queue uncreated.
 
 Protocol compatibility:
-- Legacy pickup payloads (`queue_name + timeout_seconds`) remain supported and are interpreted as `wait_seconds=0`.
+- Short pickup payloads (`queue_name + timeout_seconds`) remain supported and are interpreted as `wait_seconds=0`.
 - Extended pickup payloads (`queue_name + timeout_seconds + wait_seconds`) enable long polling.
 
 ### Message Lifecycle
@@ -198,7 +192,7 @@ Protocol compatibility:
 2. Server validates checksum and assigns GUID
 3. Message enters queue in "available" state
 4. Client picks up message, enters "picked up" state with timeout
-5. Client deletes message OR timeout expires and message returns to queue
+5. Client acknowledges with GUID and receipt, or the timeout expires and the message returns to the queue
 
 ## Metrics
 
@@ -247,7 +241,7 @@ python-client/
 - **Persistent queues** with in-memory delivery and an embedded bbolt database
 - **FIFO ordering** maintained even after timeout/requeue
 - **Atomic pickup** - messages locked while picked up
-- **Long-poll pickup support** with backward-compatible wire format (`wait=0` remains non-blocking)
+- **Long-poll pickup support** with optional wait (`wait=0` remains non-blocking)
 - **SHA256 checksums** validated by server
 
 ## Run With systemd
