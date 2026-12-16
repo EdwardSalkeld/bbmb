@@ -204,3 +204,20 @@ func TestResponseEncoding(t *testing.T) {
 		t.Errorf("Expected status byte %d, got %d", StatusOK, encoded[0])
 	}
 }
+
+func TestAcknowledgementRequiresExactlyOneReceipt(t *testing.T) {
+	legacy := append(writeString("q"), writeString("id")...)
+	valid := append(bytes.Clone(legacy), writeString("token")...)
+	for _, bad := range [][]byte{legacy, append(bytes.Clone(legacy), writeString("")...), valid[:len(valid)-1], append(bytes.Clone(valid), 0)} {
+		if _, err := DecodeAcknowledge(bad); err == nil {
+			t.Errorf("accepted malformed acknowledgement %x", bad)
+		}
+	}
+	if _, err := DecodeDeleteMessage(valid); err == nil {
+		t.Fatal("legacy delete ignored receipt")
+	}
+	req, err := DecodeAcknowledge(valid)
+	if err != nil || req.QueueName != "q" || req.GUID != "id" || req.Receipt != "token" {
+		t.Fatalf("bad acknowledgement: %v %v", req, err)
+	}
+}

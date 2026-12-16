@@ -71,8 +71,10 @@ func (s *Server) handleConnection(conn net.Conn) {
 			response = s.handleAddMessage(payload)
 		case protocol.CmdPickupMessage:
 			response = s.handlePickupMessage(payload)
-		case protocol.CmdDeleteMessage:
-			response = s.handleDeleteMessage(payload)
+		case protocol.CmdPickupWithReceipt:
+			response = s.pickup(payload, true)
+		case protocol.CmdDeleteMessage, protocol.CmdAcknowledge:
+			response = s.handleDeleteMessage(payload, cmdType == protocol.CmdAcknowledge)
 		default:
 			log.Printf("unknown command type: %d", cmdType)
 			return
@@ -155,6 +157,10 @@ func (s *Server) handleAddMessage(payload []byte) []byte {
 }
 
 func (s *Server) handlePickupMessage(payload []byte) []byte {
+	return s.pickup(payload, false)
+}
+
+func (s *Server) pickup(payload []byte, withReceipt bool) []byte {
 	req, err := protocol.DecodePickupMessage(payload)
 	if err != nil {
 		return protocol.EncodePickupMessageResponse(&protocol.PickupMessageResponse{
@@ -175,7 +181,11 @@ func (s *Server) handlePickupMessage(payload []byte) []byte {
 		waitStart = time.Now()
 	}
 
-	msg, err := q.PickupWithWait(req.TimeoutSeconds, req.WaitSeconds)
+	pickup := q.PickupWithWait
+	if withReceipt {
+		pickup = q.PickupWithReceipt
+	}
+	msg, err := pickup(req.TimeoutSeconds, req.WaitSeconds)
 	if req.WaitSeconds > 0 {
 		s.collector.ObservePickupWaitDuration(time.Since(waitStart))
 	}
@@ -201,11 +211,16 @@ func (s *Server) handlePickupMessage(payload []byte) []byte {
 		GUID:     msg.ID,
 		Content:  msg.Content,
 		Checksum: msg.Checksum,
+		Receipt:  msg.Receipt,
 	})
 }
 
-func (s *Server) handleDeleteMessage(payload []byte) []byte {
-	req, err := protocol.DecodeDeleteMessage(payload)
+func (s *Server) handleDeleteMessage(payload []byte, withReceipt bool) []byte {
+	decode := protocol.DecodeDeleteMessage
+	if withReceipt {
+		decode = protocol.DecodeAcknowledge
+	}
+	req, err := decode(payload)
 	if err != nil {
 		return protocol.EncodeDeleteMessageResponse(&protocol.DeleteMessageResponse{
 			Status: protocol.StatusInternalError,
@@ -219,7 +234,11 @@ func (s *Server) handleDeleteMessage(payload []byte) []byte {
 		})
 	}
 
-	err = q.Delete(req.GUID)
+	if withReceipt {
+		err = q.Acknowledge(req.GUID, req.Receipt)
+	} else {
+		err = q.Delete(req.GUID)
+	}
 	if err == queue.ErrMessageNotFound {
 		return protocol.EncodeDeleteMessageResponse(&protocol.DeleteMessageResponse{
 			Status: protocol.StatusNotFound,
