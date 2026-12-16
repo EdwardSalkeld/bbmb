@@ -88,3 +88,15 @@ func encodePickupPayload(queueName string, timeoutSeconds int, waitSeconds int, 
 	binary.BigEndian.PutUint32(waitBuf, uint32(waitSeconds))
 	return append(buf, waitBuf...)
 }
+
+func TestLongPollMissingQueueReturnsImmediately(t *testing.T) {
+	s, manager := newTestServer()
+	start := time.Now()
+	resp := s.handlePickupMessage(encodePickupPayload("missing", 30, 2, true))
+	if protocol.StatusCode(resp[0]) != protocol.StatusEmptyQueue || time.Since(start) >= time.Second {
+		t.Fatal("expected immediate empty response for missing queue")
+	}
+	if _, exists := manager.GetQueue("missing"); exists {
+		t.Fatal("pickup created a queue")
+	}
+}
