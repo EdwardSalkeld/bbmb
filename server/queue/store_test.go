@@ -31,15 +31,15 @@ func TestReopen(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	first, err := q.Pickup(0)
+	first, err := q.PickupWithReceipt(0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	deleted, err := q.Pickup(60)
+	deleted, err := q.PickupWithReceipt(60, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := q.Delete(deleted.ID); err != nil {
+	if err := q.Acknowledge(deleted.ID, deleted.Receipt); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Close(); err != nil {
@@ -54,11 +54,11 @@ func TestReopen(t *testing.T) {
 	if !ok || q.Size() != 2 {
 		t.Fatal("unexpected recovered queue")
 	}
-	got, err := q.Pickup(60)
+	got, err := q.PickupWithReceipt(60, 0)
 	if err != nil || got.ID != first.ID || got.Content != "first\xff" || got.Checksum != "checksum" {
 		t.Fatalf("expired lease: %v %v", got, err)
 	}
-	got, err = q.Pickup(60)
+	got, err = q.PickupWithReceipt(60, 0)
 	if err != nil || got.Content != "last" {
 		t.Fatalf("FIFO: %v %v", got, err)
 	}
@@ -77,16 +77,24 @@ func TestWriteFailureLeavesQueueUnchanged(t *testing.T) {
 	if err := q.Add(msg); err != nil {
 		t.Fatal(err)
 	}
+	delivery, err := q.PickupWithReceipt(60, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := NewMessage("other", "checksum")
+	if err := q.Add(other); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if m.EnsureQueue("other") == nil || q.Add(msg) == nil || q.Delete(msg.ID) == nil {
+	if m.EnsureQueue("other") == nil || q.Add(msg) == nil || q.Acknowledge(msg.ID, delivery.Receipt) == nil {
 		t.Fatal("write succeeded with closed database")
 	}
-	if _, err := q.Pickup(30); err == nil {
+	if _, err := q.PickupWithReceipt(30, 0); err == nil {
 		t.Fatal("pickup succeeded with closed database")
 	}
-	if m.QueueCount() != 1 || q.Size() != 1 || q.AvailableCount() != 1 {
+	if m.QueueCount() != 1 || q.Size() != 2 || q.AvailableCount() != 1 {
 		t.Fatal("failed write changed queue state")
 	}
 }

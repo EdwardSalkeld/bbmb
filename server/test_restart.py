@@ -1,6 +1,8 @@
 """Run from server/ with PYTHONPATH=../python-client python3 test_restart.py."""
 
+import os
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -25,14 +27,15 @@ class RestartTest(unittest.TestCase):
         self.binary = self.root / "bbmb"
         subprocess.run(["go", "build", "-o", self.binary, "."], check=True)
 
-    def start(self):
+    def start(self, binary=None):
         port = free_port()
         metrics = free_port()
         while metrics == port:
             metrics = free_port()
         self.address = f"127.0.0.1:{port}"
         self.process = subprocess.Popen(
-            [self.binary, f"--port={port}", f"--metrics-port={metrics}"], cwd=self.root
+            [binary or self.binary, f"--port={port}", f"--metrics-port={metrics}"],
+            cwd=self.root,
         )
         self.addCleanup(self.process.wait, timeout=5)
         self.addCleanup(self.process.kill)
@@ -66,24 +69,54 @@ class RestartTest(unittest.TestCase):
         client = self.restart()
         with self.assertRaises(NotFoundError):
             client.acknowledge("jobs", guid, first.receipt)
-        with self.assertRaises(NotFoundError):
-            client.delete_message("jobs", guid)
         with self.assertRaises(QueueEmptyError):
-            client.pickup_message("jobs")
+            client.pickup_with_receipt("jobs")
         client.acknowledge("jobs", guid, second.receipt)
         client = self.restart()
         with self.assertRaises(NotFoundError):
             client.acknowledge("jobs", guid, second.receipt)
 
-        # An old worker can still take over an expired delivery.
-        guid = client.add_message("jobs", "legacy")
-        expired = client.pickup_with_receipt("jobs", 0)
+    def test_retired_commands_close_connection_without_mutation(self):
+        client = self.start()
+        guid = client.add_message("jobs", "work")
+        queue = client._write_string("jobs")
+        for command, payload in [
+            (0x03, queue + struct.pack(">I", 60)),
+            (0x04, queue + client._write_string(guid)),
+        ]:
+            with Client(self.address) as old:
+                old._write_frame(command, payload)
+                old.sock.settimeout(2)
+                self.assertEqual(old.sock.recv(1), b"")
+        job = client.pickup_with_receipt("jobs")
+        self.assertEqual(job.guid, guid)
+        client.acknowledge("jobs", guid, job.receipt)
+
+    @unittest.skipUnless(os.getenv("BBMB_V15_BIN"), "set BBMB_V15_BIN to test upgrades")
+    def test_upgrade_from_v15(self):
+        client = self.start(Path(os.environ["BBMB_V15_BIN"]).resolve())
+        ids = [client.add_message("jobs", str(i)) for i in range(4)]
+        active = client.pickup_with_receipt("jobs", 60)
+        client._write_frame(0x03, client._write_string("jobs") + struct.pack(">I", 3))
+        command, response = client._read_frame()
+        self.assertEqual((command, response[0]), (0x03, 0))
+        self.assertEqual(client._read_string(response, 1)[0], ids[1])
+
         client = self.restart()
-        self.assertEqual(client.pickup_message("jobs").guid, guid)
-        client = self.restart()
+        # Both old leases still hide their messages. Unleased work keeps FIFO order.
+        for guid in ids[2:]:
+            job = client.pickup_with_receipt("jobs")
+            self.assertEqual(job.guid, guid)
+            client.acknowledge("jobs", guid, job.receipt)
+        client.acknowledge("jobs", ids[0], active.receipt)
         with self.assertRaises(NotFoundError):
-            client.acknowledge("jobs", guid, expired.receipt)
-        client.delete_message("jobs", guid)
+            client.acknowledge("jobs", ids[1], active.receipt)
+        retry = client.pickup_with_receipt("jobs", 30, 6)
+        self.assertEqual((retry.guid, retry.content), (ids[1], "1"))
+        self.assertTrue(retry.receipt)
+        client.acknowledge("jobs", retry.guid, retry.receipt)
+        with self.assertRaises(QueueEmptyError):
+            client.pickup_with_receipt("jobs")
 
     def test_restart(self):
         client = self.start()
@@ -99,20 +132,25 @@ class RestartTest(unittest.TestCase):
             ids = set(pool.map(enqueue, range(32)))
 
         client = self.restart()
-        job = client.pickup_message("jobs", 2)
+        job = client.pickup_with_receipt("jobs", 2)
         self.assertEqual((job.guid, job.content), (first, "waiting for quota"))
         client = self.restart()
-        self.assertEqual(client.pickup_message("jobs", 0).guid, second)
-        client.delete_message("jobs", second)
+        next_job = client.pickup_with_receipt("jobs")
+        self.assertEqual(next_job.guid, second)
+        client.acknowledge("jobs", second, next_job.receipt)
         client = self.restart()
         with self.assertRaises(QueueEmptyError):
-            client.pickup_message("jobs")
-        self.assertEqual(client.pickup_message("jobs", 0, 5), job)
-        client.delete_message("jobs", first)
+            client.pickup_with_receipt("jobs")
+        retry = client.pickup_with_receipt("jobs", 30, 5)
+        self.assertEqual(retry.guid, first)
+        self.assertNotEqual(retry.receipt, job.receipt)
+        client.acknowledge("jobs", first, retry.receipt)
         client = self.restart()
         with self.assertRaises(QueueEmptyError):
-            client.pickup_message("jobs")
-        self.assertEqual({client.pickup_message("other").guid for _ in range(32)}, ids)
+            client.pickup_with_receipt("jobs")
+        self.assertEqual(
+            {client.pickup_with_receipt("other").guid for _ in range(32)}, ids
+        )
 
 
 if __name__ == "__main__":

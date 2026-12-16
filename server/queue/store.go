@@ -127,13 +127,7 @@ func (q *Queue) storeLease(msg *Message, deadline time.Time, receipt string) err
 		if err := b.Put(leaseKey(msg.seq), data); err != nil {
 			return err
 		}
-		if receipt != "" {
-			return b.Put(receiptKey(msg.seq), []byte(receipt))
-		}
-		if msg.Receipt != "" {
-			return b.Delete(receiptKey(msg.seq))
-		}
-		return nil
+		return b.Put(receiptKey(msg.seq), []byte(receipt))
 	})
 }
 
@@ -143,10 +137,8 @@ func (q *Queue) removeMessage(msg *Message) error {
 		if err := b.Delete(leaseKey(msg.seq)); err != nil {
 			return err
 		}
-		if msg.Receipt != "" {
-			if err := b.Delete(receiptKey(msg.seq)); err != nil {
-				return err
-			}
+		if err := b.Delete(receiptKey(msg.seq)); err != nil {
+			return err
 		}
 		return b.Delete(messageKey(msg.seq))
 	})

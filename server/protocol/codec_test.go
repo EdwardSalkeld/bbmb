@@ -111,27 +111,6 @@ func TestDecodePickupMessageWithWaitSeconds(t *testing.T) {
 	}
 }
 
-func TestEncodeDecodeDeleteMessage(t *testing.T) {
-	req := &DeleteMessageRequest{
-		QueueName: "test-queue",
-		GUID:      "message-id-123",
-	}
-
-	buf := append(writeString(req.QueueName), writeString(req.GUID)...)
-
-	decoded, err := DecodeDeleteMessage(buf)
-	if err != nil {
-		t.Fatalf("Failed to decode: %v", err)
-	}
-
-	if decoded.QueueName != req.QueueName {
-		t.Errorf("Expected queue name '%s', got '%s'", req.QueueName, decoded.QueueName)
-	}
-	if decoded.GUID != req.GUID {
-		t.Errorf("Expected GUID '%s', got '%s'", req.GUID, decoded.GUID)
-	}
-}
-
 func TestFrameEncodeDecode(t *testing.T) {
 	payload := []byte("test payload")
 	cmdType := CmdAddMessage
@@ -213,9 +192,7 @@ func TestAcknowledgementRequiresExactlyOneReceipt(t *testing.T) {
 			t.Errorf("accepted malformed acknowledgement %x", bad)
 		}
 	}
-	if _, err := DecodeDeleteMessage(valid); err == nil {
-		t.Fatal("legacy delete ignored receipt")
-	}
+
 	req, err := DecodeAcknowledge(valid)
 	if err != nil || req.QueueName != "q" || req.GUID != "id" || req.Receipt != "token" {
 		t.Fatalf("bad acknowledgement: %v %v", req, err)
