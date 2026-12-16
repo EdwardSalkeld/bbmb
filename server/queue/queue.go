@@ -2,6 +2,7 @@ package queue
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -92,7 +93,7 @@ func (q *Queue) Delete(id string) error {
 					return err
 				}
 			}
-			q.messages = append(q.messages[:i], q.messages[i+1:]...)
+			q.messages = slices.Delete(q.messages, i, i+1)
 			return nil
 		}
 	}
