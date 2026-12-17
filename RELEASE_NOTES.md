@@ -1,3 +1,9 @@
+## Queue discovery after v16
+
+Upgrade the server before calling `ListAvailableQueues` or
+`list_available_queues`. Older servers close connections on unknown commands.
+Existing clients and databases work unchanged. No data migration is required.
+
 ## Breaking change after v15 — delivery receipts required
 
 BBMB now closes connections that send pickup 0x03 or delete 0x04. Producers

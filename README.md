@@ -68,6 +68,9 @@ go build -o bbmb-client ./cmd
 # Add a message
 ./bbmb-client add --queue=myqueue --content="Hello, World!"
 
+# Find queues with work ready to pick up
+./bbmb-client list-available-queues --prefix=my
+
 # Pick up a message (30 second visibility timeout, non-blocking)
 ./bbmb-client pickup --queue=myqueue --timeout=30
 
@@ -96,6 +99,9 @@ python cli.py ensure-queue --queue=myqueue
 
 # Add a message
 python cli.py add --queue=myqueue --content="Hello from Python!"
+
+# Find queues with work ready to pick up
+python cli.py list-available-queues --prefix=my
 
 # Pick up a message (non-blocking)
 python cli.py pickup --queue=myqueue --timeout=30
@@ -157,6 +163,21 @@ BBMB uses a simple binary protocol over TCP:
 2. **ADD_MESSAGE (0x02)** - Add message to queue (returns GUID)
 3. **PICKUP_WITH_RECEIPT (0x05)** - Pick up a message with a fresh delivery receipt
 4. **ACKNOWLEDGE (0x06)** - Delete only the current delivery using its receipt
+5. **LIST_AVAILABLE_QUEUES (0x07)** - List queue names with at least one available message
+
+### Queue discovery
+
+Call `client.ListAvailableQueues("jobs.")` in Go or
+`client.list_available_queues("jobs.")` in Python to discover work in one
+request. An empty prefix matches all queues. The broker returns matching
+names in lexical order, skipping empty queues and those with every message
+leased. A queue with both leased and available messages appears once.
+
+The call returns immediately and reserves nothing. Another consumer can
+take the last message before pickup, so handle an empty result at pickup.
+An expired lease becomes visible when the timeout scanner releases it.
+Discovery reads an in-memory count per queue without inspecting message
+bodies or writing to disk. Empty queues remain registered.
 
 ### Delivery receipts
 
