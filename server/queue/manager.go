@@ -1,6 +1,8 @@
 package queue
 
 import (
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -88,4 +90,18 @@ func (m *Manager) GetAllQueues() []*Queue {
 		queues = append(queues, q)
 	}
 	return queues
+}
+
+// ListAvailableQueues is advisory. Only pickup reserves a message.
+func (m *Manager) ListAvailableQueues(prefix string) []string {
+	var names []string
+	m.mu.RLock()
+	for name, q := range m.queues {
+		if q.AvailableCount() > 0 && strings.HasPrefix(name, prefix) {
+			names = append(names, name)
+		}
+	}
+	m.mu.RUnlock()
+	slices.Sort(names)
+	return names
 }

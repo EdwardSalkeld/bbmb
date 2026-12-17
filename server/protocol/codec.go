@@ -200,3 +200,32 @@ func DecodeAcknowledge(payload []byte) (*AcknowledgeRequest, error) {
 func EncodeAcknowledgeResponse(resp *AcknowledgeResponse) []byte {
 	return []byte{byte(resp.Status)}
 }
+
+func DecodeListAvailableQueues(payload []byte) (string, error) {
+	prefix, end, err := readString(payload, 0)
+	if err != nil {
+		return "", err
+	}
+	if end != len(payload) {
+		return "", errors.New("unexpected data after queue prefix")
+	}
+	return prefix, nil
+}
+
+func EncodeListAvailableQueuesResponse(names []string) []byte {
+	// Fit the entire result in one frame. A partial list could starve queues.
+	size := 1
+	for _, name := range names {
+		size += 4 + len(name)
+		if size+1 > MaxMessageSize+1024 {
+			return []byte{byte(StatusMessageTooLarge)}
+		}
+	}
+	payload := make([]byte, 1, size)
+	payload[0] = byte(StatusOK)
+	for _, name := range names {
+		payload = binary.BigEndian.AppendUint32(payload, uint32(len(name)))
+		payload = append(payload, name...)
+	}
+	return payload
+}

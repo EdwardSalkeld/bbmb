@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -18,8 +19,10 @@ type Queue struct {
 	db       *bolt.DB
 	name     string
 	messages []*Message
-	mu       sync.Mutex
-	cond     *sync.Cond
+	// Discovery and metrics can read this without waiting for disk writes.
+	available atomic.Int64
+	mu        sync.Mutex
+	cond      *sync.Cond
 }
 
 func NewQueue(name string) *Queue {
@@ -39,9 +42,16 @@ func (q *Queue) Add(msg *Message) error {
 			return err
 		}
 	}
-	q.messages = append(q.messages, msg)
+	q.appendMessage(msg)
 	q.cond.Broadcast()
 	return nil
+}
+
+func (q *Queue) appendMessage(msg *Message) {
+	q.messages = append(q.messages, msg)
+	if msg.State == StateAvailable {
+		q.available.Add(1)
+	}
 }
 
 func (q *Queue) PickupWithReceipt(timeoutSeconds, waitSeconds int) (*Message, error) {
@@ -121,6 +131,7 @@ func (q *Queue) RequeueTimedOut() int {
 	}
 
 	if count > 0 {
+		q.available.Add(int64(count))
 		q.cond.Broadcast()
 	}
 
@@ -134,16 +145,7 @@ func (q *Queue) Size() int {
 }
 
 func (q *Queue) AvailableCount() int {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-
-	count := 0
-	for _, msg := range q.messages {
-		if msg.State == StateAvailable {
-			count++
-		}
-	}
-	return count
+	return int(q.available.Load())
 }
 
 func (q *Queue) Name() string {
@@ -164,6 +166,7 @@ func (q *Queue) pickupAvailableLocked(timeoutSeconds int) (*Message, error) {
 				}
 			}
 			msg.State = StatePickedUp
+			q.available.Add(-1)
 			msg.TimeoutAt = deadline
 			msg.Receipt = receipt
 			// Redelivery must never change a receipt already handed to another worker.
