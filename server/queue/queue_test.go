@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -293,4 +294,47 @@ func TestDeleteClearsUnusedSlot(t *testing.T) {
 			t.Fatalf("unused slot still referenced after deleting %s", msg.Content)
 		}
 	}
+}
+
+func TestAvailableQueues(t *testing.T) {
+	m := NewManager()
+	for _, name := range []string{"jobs.z", "jobs.a", "jobs.empty", "other"} {
+		if err := m.EnsureQueue(name); err != nil {
+			t.Fatal(err)
+		}
+		if name != "jobs.empty" {
+			q, _ := m.GetQueue(name)
+			if err := q.Add(&Message{ID: name}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check := func(prefix string, want ...string) {
+		t.Helper()
+		if got := m.ListAvailableQueues(prefix); !slices.Equal(got, want) {
+			t.Fatalf("%q: got %v, want %v", prefix, got, want)
+		}
+	}
+	check("", "jobs.a", "jobs.z", "other")
+	check("jobs.", "jobs.a", "jobs.z")
+	check("missing")
+	q, _ := m.GetQueue("jobs.a")
+	first, err := q.PickupWithReceipt(0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("jobs.", "jobs.z")
+	q.RequeueTimedOut()
+	check("jobs.", "jobs.a", "jobs.z")
+	next, err := q.PickupWithReceipt(60, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Acknowledge(first.ID, first.Receipt); err != ErrMessageNotFound {
+		t.Fatalf("stale ack: %v", err)
+	}
+	if err := q.Acknowledge(next.ID, next.Receipt); err != nil {
+		t.Fatal(err)
+	}
+	check("jobs.", "jobs.z")
 }

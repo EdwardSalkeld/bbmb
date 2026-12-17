@@ -11,8 +11,9 @@ const (
 	CmdEnsureQueue CommandType = 0x01
 	CmdAddMessage  CommandType = 0x02
 	// 0x03 and 0x04 are reserved for retired GUID-only clients.
-	CmdPickupWithReceipt CommandType = 0x05
-	CmdAcknowledge       CommandType = 0x06
+	CmdPickupWithReceipt   CommandType = 0x05
+	CmdAcknowledge         CommandType = 0x06
+	CmdListAvailableQueues CommandType = 0x07
 )
 
 type StatusCode byte
@@ -171,4 +172,28 @@ func decodeStatusResponse(payload []byte) (StatusCode, error) {
 		return 0, io.ErrUnexpectedEOF
 	}
 	return StatusCode(payload[0]), nil
+}
+
+func decodeListAvailableQueuesResponse(payload []byte) ([]string, error) {
+	status, err := decodeStatusResponse(payload)
+	if err != nil {
+		return nil, err
+	}
+	switch status {
+	case StatusMessageTooLarge:
+		return nil, ErrMessageTooLarge
+	case StatusOK:
+	default:
+		return nil, ErrServerError
+	}
+	names := []string{}
+	for offset := 1; offset < len(payload); {
+		name, end, err := readString(payload, offset)
+		if err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+		offset = end
+	}
+	return names, nil
 }

@@ -48,6 +48,21 @@ mutating queue state. On upgrade, v15 leases without receipts retain their
 deadlines and become eligible for 0x05 pickup on expiry. Existing receipts
 remain valid until their deadlines. Migrate consumers on v15 before upgrading.
 
+## Queue discovery (0x07 LIST_AVAILABLE_QUEUES)
+
+Send exactly one length-prefixed UTF-8 string. The prefix is literal and
+case-sensitive. Encode an empty string to include all queue names.
+
+Success is 0x00 followed by zero or more length-prefixed names through the
+end of the frame, in ascending byte order. There is no separate count.
+Each matching queue with at least one available message appears once.
+An empty result is 0x00 alone. Malformed framing of the prefix returns
+0x05. If the result would exceed the frame limit (1 MiB + 1024 bytes
+including the command byte), return 0x04 alone. Retry with a narrower prefix.
+
+This read is advisory, with no lease, wait or atomic snapshot across queues.
+It uses the same availability state as pickup and the metrics endpoint.
+
 ## observability
 
 the server should expose prometheus style stats

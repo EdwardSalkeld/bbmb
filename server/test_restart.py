@@ -56,6 +56,28 @@ class RestartTest(unittest.TestCase):
         self.process.wait(timeout=5)
         return self.start()
 
+    def test_available_queues_survive_restart(self):
+        client = self.start()
+        client.ensure_queue("jobs.empty")
+        self.assertEqual(client.list_available_queues(), [])
+        client.add_message("other", "unrelated")
+        client.add_message("jobs.é", "first")
+        client.add_message("jobs.é", "second")
+        client.add_message("jobs.a", "third")
+        self.assertEqual(client.list_available_queues(), ["jobs.a", "jobs.é", "other"])
+        first = client.pickup_with_receipt("jobs.é", 60)
+        self.assertEqual(first.content, "first")
+        self.assertEqual(client.list_available_queues("jobs."), ["jobs.a", "jobs.é"])
+        second = client.pickup_with_receipt("jobs.é", 60)
+        client = self.restart()
+        self.assertEqual(client.list_available_queues("jobs."), ["jobs.a"])
+        client.acknowledge("jobs.é", first.guid, first.receipt)
+        client.acknowledge("jobs.é", second.guid, second.receipt)
+        self.assertEqual(client.list_available_queues("jobs.é"), [])
+        client.pickup_with_receipt("jobs.a", 0)
+        client = self.restart()
+        self.assertEqual(client.list_available_queues("jobs."), ["jobs.a"])
+
     def test_receipts_survive_restart(self):
         client = self.start()
         guid = client.add_message("jobs", "work")

@@ -35,6 +35,7 @@ class CommandType:
     # 0x03 and 0x04 are reserved for retired GUID-only clients.
     PICKUP_WITH_RECEIPT = 0x05
     ACKNOWLEDGE = 0x06
+    LIST_AVAILABLE_QUEUES = 0x07
 
 
 class StatusCode:
@@ -141,6 +142,23 @@ class Client:
         offset += length
 
         return string, offset
+
+    def list_available_queues(self, prefix: str = "") -> list[str]:
+        """Return sorted names with available messages, without leasing any."""
+        self._write_frame(CommandType.LIST_AVAILABLE_QUEUES, self._write_string(prefix))
+        command, payload = self._read_frame()
+        if command != CommandType.LIST_AVAILABLE_QUEUES or not payload:
+            raise BBMBError("Invalid queue list response")
+        if payload[0] == StatusCode.MESSAGE_TOO_LARGE:
+            raise MessageTooLargeError("Queue list too large, use a narrower prefix")
+        if payload[0] != StatusCode.OK:
+            raise ServerError(f"List available queues failed with status: {payload[0]}")
+        names = []
+        offset = 1
+        while offset < len(payload):
+            name, offset = self._read_string(payload, offset)
+            names.append(name)
+        return names
 
     def ensure_queue(self, queue_name: str):
         payload = self._write_string(queue_name)

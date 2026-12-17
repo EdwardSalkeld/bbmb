@@ -1,0 +1,71 @@
+name: Queue benchmark comment
+
+on:
+  workflow_call:
+  # Forks and Dependabot have read-only pull_request tokens. Report from
+  # the default branch after the unprivileged run completes in those cases.
+  workflow_run:
+    workflows: [Queue benchmarks]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.head_repository.full_name != github.repository ||
+        github.event.workflow_run.actor.login == 'dependabot[bot]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id || github.run_id }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      # No checkout or PR code execution with write access. Treat artifacts as data.
+      - name: Update the benchmark comment for the current head
+        run: |
+          set -euo pipefail
+          if [[ -z "$PR_NUMBER" ]]; then
+            PR_NUMBER=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/pulls" --jq '[.[] | select(.state == "open" and .head.sha == env.HEAD_SHA)] | if length == 1 then .[0].number else empty end')
+          fi
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || exit 0
+          gh run download "$RUN_ID" --name queue-benchmarks --dir report
+          python3 -I - <<'PY' > comment.md
+          import os, re
+          from pathlib import Path
+
+          main = Path("report/main.sha").read_text().strip()
+          rows = Path("report/rows.txt").read_text().splitlines()
+          value = r"(?:—|[0-9]{1,12}\.[0-9]{2})"
+          change = r"(?:new|unavailable|[+-][0-9]{1,12}\.[0-9]%)"
+          label = r"(?:Discovery|(?:Async|Sync) (?:Enqueue|Pickup|Ack|Total))"
+          pattern = rf"\| {label} \| {value} \| {value} \| {change} \|"
+          if not re.fullmatch("[0-9a-f]{40}", main) or len(rows) not in (8, 9) or not all(re.fullmatch(pattern, r) for r in rows):
+              raise ValueError("Invalid benchmark report")
+          print("<!-- bbmb-queue-benchmarks -->")
+          print("### BBMB queue benchmarks\n")
+          print(f"PR `{os.environ['HEAD_SHA'][:8]}` vs main `{main[:8]}` · **µs per operation** · lower is better\n")
+          print("| Operation | main | PR | Change |")
+          print("| --- | ---: | ---: | ---: |")
+          print(*rows, sep="\n")
+          print("\nDiscovery lists 10 available queues out of 1,000. Delivery uses a 1 KiB message and an empty queue. Async is the default. Sync flushes each write.")
+          print(f"\nMedian of six runs on one runner, excluding TCP. Small differences may be noise. [Raw samples]({os.environ['GITHUB_SERVER_URL']}/{os.environ['GH_REPO']}/actions/runs/{os.environ['RUN_ID']})")
+          PY
+          if [[ $(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq '.head.sha') != "$HEAD_SHA" ]]; then
+            exit 0
+          fi
+          endpoint="repos/$GH_REPO/issues/$PR_NUMBER/comments"
+          id=$(gh api "$endpoint" --paginate --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- bbmb-queue-benchmarks -->"))) | .id')
+          if [[ -n "$id" ]]; then
+            gh api --silent -X PATCH "repos/$GH_REPO/issues/comments/${id%%$'\n'*}" -F body=@comment.md
+          else
+            gh api --silent -X POST "$endpoint" -F body=@comment.md
+          fi

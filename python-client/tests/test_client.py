@@ -13,6 +13,22 @@ from bbmb_client.client import (
 
 
 class ClientTests(unittest.TestCase):
+    def test_list_available_queues(self):
+        client = Client()
+        with patch.object(client, "_write_frame") as send, patch.object(
+            client, "_read_frame"
+        ) as receive:
+            receive.return_value = (7, b"\0" + client._write_string("work.é"))
+            self.assertEqual(client.list_available_queues("work."), ["work.é"])
+            send.assert_called_once_with(7, client._write_string("work."))
+            for response in [(6, b"\0"), (7, b""), (7, b"\0\1"), (7, b"\5")]:
+                receive.return_value = response
+                with self.assertRaises(BBMBError):
+                    client.list_available_queues()
+            receive.return_value = (7, b"\4")
+            with self.assertRaises(MessageTooLargeError):
+                client.list_available_queues()
+
     def test_broker_addresses(self):
         for address, host, port in [
             ("localhost", "localhost", 9876),

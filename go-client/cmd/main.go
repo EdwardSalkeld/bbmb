@@ -24,6 +24,24 @@ func main() {
 	var timeoutSeconds, waitSeconds int
 
 	switch command {
+	case "list-available-queues":
+		fs := flag.NewFlagSet(command, flag.ExitOnError)
+		prefix := fs.String("prefix", "", "Queue name prefix")
+		fs.StringVar(serverAddr, "server", "localhost:9876", "Server address")
+		fs.Parse(os.Args[2:])
+		c := client.NewClient(*serverAddr)
+		if err := c.Connect(); err != nil {
+			log.Fatal(err)
+		}
+		defer c.Close()
+		names, err := c.ListAvailableQueues(*prefix)
+		if err != nil {
+			log.Fatal(err)
+		}
+		for _, name := range names {
+			fmt.Println(name)
+		}
+
 	case "ensure-queue":
 		fs := flag.NewFlagSet("ensure-queue", flag.ExitOnError)
 		fs.StringVar(&queueName, "queue", "", "Queue name (required)")
@@ -194,6 +212,7 @@ func printUsage() {
 	fmt.Println("Usage: bbmb-client <command> [options]")
 	fmt.Println()
 	fmt.Println("Commands:")
+	fmt.Println("  list-available-queues [--prefix=<prefix>] [--server=<addr>]")
 	fmt.Println("  ensure-queue  --queue=<name> [--server=<addr>]")
 	fmt.Println("  add           --queue=<name> --content=<text> [--server=<addr>]")
 	fmt.Println("  pickup        --queue=<name> [--timeout=<seconds>] [--wait=<seconds>] [--server=<addr>]")

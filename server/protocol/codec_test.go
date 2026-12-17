@@ -198,3 +198,19 @@ func TestAcknowledgementRequiresExactlyOneReceipt(t *testing.T) {
 		t.Fatalf("bad acknowledgement: %v %v", req, err)
 	}
 }
+
+func TestAvailableQueuesCodec(t *testing.T) {
+	for _, bad := range [][]byte{nil, {0, 0, 0, 1}, {0, 0, 0, 0, 1}} {
+		if _, err := DecodeListAvailableQueues(bad); err == nil {
+			t.Fatalf("accepted %x", bad)
+		}
+	}
+	got := EncodeListAvailableQueuesResponse([]string{"a", "é"})
+	if !bytes.Equal(got, []byte{0, 0, 0, 0, 1, 'a', 0, 0, 0, 2, 0xc3, 0xa9}) {
+		t.Fatalf("response %x", got)
+	}
+	got = EncodeListAvailableQueuesResponse([]string{"a", string(make([]byte, MaxMessageSize+1024))})
+	if !bytes.Equal(got, []byte{byte(StatusMessageTooLarge)}) {
+		t.Fatal("expected oversized result error")
+	}
+}

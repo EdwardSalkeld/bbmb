@@ -65,6 +65,13 @@ func (s *Server) handleConnection(conn net.Conn) {
 		var response []byte
 
 		switch cmdType {
+		case protocol.CmdListAvailableQueues:
+			prefix, err := protocol.DecodeListAvailableQueues(payload)
+			if err != nil {
+				response = []byte{byte(protocol.StatusInternalError)}
+			} else {
+				response = protocol.EncodeListAvailableQueuesResponse(s.manager.ListAvailableQueues(prefix))
+			}
 		case protocol.CmdEnsureQueue:
 			response = s.handleEnsureQueue(payload)
 		case protocol.CmdAddMessage:

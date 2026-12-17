@@ -6,8 +6,9 @@ const (
 	CmdEnsureQueue CommandType = 0x01
 	CmdAddMessage  CommandType = 0x02
 	// 0x03 and 0x04 are reserved for retired GUID-only clients.
-	CmdPickupWithReceipt CommandType = 0x05
-	CmdAcknowledge       CommandType = 0x06
+	CmdPickupWithReceipt   CommandType = 0x05
+	CmdAcknowledge         CommandType = 0x06
+	CmdListAvailableQueues CommandType = 0x07
 )
 
 type StatusCode byte

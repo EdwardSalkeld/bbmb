@@ -96,7 +96,7 @@ func (q *Queue) restore(b *bolt.Bucket) error {
 				msg.State = StatePickedUp
 			}
 		}
-		q.messages = append(q.messages, &msg)
+		q.appendMessage(&msg)
 	}
 	return nil
 }
