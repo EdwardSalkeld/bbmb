@@ -346,3 +346,28 @@ Pushes to `main` also trigger a server release workflow that:
 ## License
 
 See specification.md for project details.
+
+## Pull request benchmarks
+
+Each PR gets one updated performance comment and a run summary. A negative
+change means lower latency. The job measures the PR head and main on one
+runner using the same Go benchmark file, alternating run order and reporting
+the median of six sample averages. New operations have no baseline until
+they land on main. Timing differences are informational and never gate merges.
+
+Discovery measures a prefix lookup across 1,000 registered queues with ten
+available. Delivery repeatedly creates, enqueues, leases and acknowledges one
+1 KiB message using a temporary bbolt database, with and without synchronous
+writes. The measurements include storage calls and exclude TCP and checksum
+calculation. Hosted runner disk behaviour can differ from your deployment.
+
+To reproduce with a disposable checkout of main and a fresh results directory,
+run the following from the PR checkout. The script replaces the benchmark file
+in that disposable checkout so both versions measure the same workload.
+
+```bash
+tmp=$(mktemp -d)
+git archive origin/main server | tar -x -C "$tmp"
+bash .github/benchmarks/run.sh "$tmp" "$tmp/results"
+python3 .github/benchmarks/report.py "$tmp/results"
+```

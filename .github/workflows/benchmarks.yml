@@ -1,0 +1,56 @@
+name: Queue benchmarks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: queue-benchmarks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Compare the PR head with main on this runner
+        run: |
+          git -C baseline rev-parse HEAD > main.sha
+          bash .github/benchmarks/run.sh baseline "$RUNNER_TEMP/results"
+          python3 .github/benchmarks/report.py "$RUNNER_TEMP/results" > rows.txt
+          {
+            echo '### Queue benchmarks (µs per operation, lower is better)'
+            echo '| Operation | main | PR | Change |'
+            echo '| --- | ---: | ---: | ---: |'
+            cat rows.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: queue-benchmarks
+          overwrite: true
+          path: |
+            main.sha
+            rows.txt
+          retention-days: 7
+
+  comment:
+    needs: measure
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
+    permissions:
+      actions: read
+      pull-requests: write
+    uses: ./.github/workflows/benchmark-comment.yml

@@ -1,7 +1,6 @@
 package queue
 
 import (
-	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -338,24 +337,4 @@ func TestAvailableQueues(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("jobs.", "jobs.z")
-}
-
-func BenchmarkListAvailableQueues(b *testing.B) {
-	m := NewManager()
-	for i := range 1000 {
-		name := fmt.Sprintf("jobs.%04d", i)
-		if err := m.EnsureQueue(name); err != nil {
-			b.Fatal(err)
-		}
-		if i%100 == 0 {
-			q, _ := m.GetQueue(name)
-			if err := q.Add(&Message{ID: name}); err != nil {
-				b.Fatal(err)
-			}
-		}
-	}
-	b.ReportAllocs()
-	for b.Loop() {
-		m.ListAvailableQueues("jobs.")
-	}
 }
