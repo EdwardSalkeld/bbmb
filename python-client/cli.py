@@ -12,6 +12,7 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Commands:
+  list-available-queues  List queues with available messages
   ensure-queue  Ensure a queue exists
   add           Add a message to a queue
   pickup        Pick up a message from a queue
@@ -30,7 +31,14 @@ Examples:
 
     parser.add_argument(
         "command",
-        choices=["ensure-queue", "add", "pickup", "consume", "delete"],
+        choices=[
+            "list-available-queues",
+            "ensure-queue",
+            "add",
+            "pickup",
+            "consume",
+            "delete",
+        ],
         help="Command to execute",
     )
     parser.add_argument(
@@ -38,7 +46,8 @@ Examples:
         default="localhost:9876",
         help="Server address (default: localhost:9876)",
     )
-    parser.add_argument("--queue", help="Queue name (required)")
+    parser.add_argument("--prefix", default="", help="Queue name prefix for listing")
+    parser.add_argument("--queue", help="Queue name")
     parser.add_argument("--content", help="Message content (for add command)")
     parser.add_argument("--receipt", help="Pickup receipt (for delete command)")
     parser.add_argument("--guid", help="Message GUID (for delete command)")
@@ -59,13 +68,17 @@ Examples:
 
     if args.command == "delete" and not (args.guid and args.receipt):
         parser.error("delete requires --guid and --receipt")
-    if not args.queue:
+    if args.command != "list-available-queues" and not args.queue:
         print("Error: --queue is required", file=sys.stderr)
         sys.exit(1)
 
     try:
         with Client(args.server) as client:
-            if args.command == "ensure-queue":
+            if args.command == "list-available-queues":
+                for name in client.list_available_queues(args.prefix):
+                    print(name)
+
+            elif args.command == "ensure-queue":
                 client.ensure_queue(args.queue)
                 print(f"Queue '{args.queue}' ensured")
 

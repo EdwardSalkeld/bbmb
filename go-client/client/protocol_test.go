@@ -81,3 +81,21 @@ func TestPickupReceipt(t *testing.T) {
 		t.Fatalf("unexpected delivery: %v %v", d, err)
 	}
 }
+
+func TestListAvailableQueuesResponse(t *testing.T) {
+	names, err := decodeListAvailableQueuesResponse([]byte{0})
+	if err != nil || len(names) != 0 {
+		t.Fatalf("empty: %v %v", names, err)
+	}
+	payload := append([]byte{0}, writeString("jobs.a")...)
+	payload = append(payload, writeString("jobs.é")...)
+	names, err = decodeListAvailableQueuesResponse(payload)
+	if err != nil || len(names) != 2 || names[0] != "jobs.a" || names[1] != "jobs.é" {
+		t.Fatalf("names: %v %v", names, err)
+	}
+	for _, bad := range [][]byte{nil, payload[:len(payload)-1], {byte(StatusInternalError)}, {byte(StatusMessageTooLarge)}} {
+		if names, err := decodeListAvailableQueuesResponse(bad); err == nil || names != nil {
+			t.Fatalf("partial result: %v %v", names, err)
+		}
+	}
+}

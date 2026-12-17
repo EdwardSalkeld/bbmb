@@ -175,3 +175,19 @@ func (c *Client) Acknowledge(queueName, guid, receipt string) error {
 		return fmt.Errorf("unexpected status: %d", status)
 	}
 }
+
+// ListAvailableQueues returns sorted queue names with work available for pickup.
+// An empty prefix matches all names. Discovery never leases messages.
+func (c *Client) ListAvailableQueues(prefix string) ([]string, error) {
+	if err := writeFrame(c.conn, CmdListAvailableQueues, writeString(prefix)); err != nil {
+		return nil, err
+	}
+	cmd, payload, err := readFrame(c.conn)
+	if err != nil {
+		return nil, err
+	}
+	if cmd != CmdListAvailableQueues {
+		return nil, fmt.Errorf("unexpected command: %d", cmd)
+	}
+	return decodeListAvailableQueuesResponse(payload)
+}
