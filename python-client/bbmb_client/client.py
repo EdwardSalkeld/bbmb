@@ -105,12 +105,25 @@ class Client:
     def _read_frame(self) -> tuple[int, bytes]:
         length_data = self._recv_exactly(4)
         length = struct.unpack(">I", length_data)[0]
+        if length < 1:
+            raise BBMBError("Invalid response frame length")
 
         cmd_type_data = self._recv_exactly(1)
         cmd_type = struct.unpack("B", cmd_type_data)[0]
 
         payload = self._recv_exactly(length - 1)
         return cmd_type, payload
+
+    def _request(self, command: int, payload: bytes) -> tuple[int, bytes]:
+        self._write_frame(command, payload)
+        response_command, response_payload = self._read_frame()
+        if response_command != command:
+            raise BBMBError(
+                f"Unexpected response command: {response_command} (expected {command})"
+            )
+        if not response_payload:
+            raise BBMBError("Missing response status")
+        return response_payload[0], response_payload
 
     def _recv_exactly(self, n: int) -> bytes:
         sock = self._require_socket()
@@ -145,14 +158,13 @@ class Client:
 
     def list_available_queues(self, prefix: str = "") -> list[str]:
         """Return sorted names with available messages, without leasing any."""
-        self._write_frame(CommandType.LIST_AVAILABLE_QUEUES, self._write_string(prefix))
-        command, payload = self._read_frame()
-        if command != CommandType.LIST_AVAILABLE_QUEUES or not payload:
-            raise BBMBError("Invalid queue list response")
-        if payload[0] == StatusCode.MESSAGE_TOO_LARGE:
+        status, payload = self._request(
+            CommandType.LIST_AVAILABLE_QUEUES, self._write_string(prefix)
+        )
+        if status == StatusCode.MESSAGE_TOO_LARGE:
             raise MessageTooLargeError("Queue list too large, use a narrower prefix")
-        if payload[0] != StatusCode.OK:
-            raise ServerError(f"List available queues failed with status: {payload[0]}")
+        if status != StatusCode.OK:
+            raise ServerError(f"List available queues failed with status: {status}")
         names = []
         offset = 1
         while offset < len(payload):
@@ -161,11 +173,9 @@ class Client:
         return names
 
     def ensure_queue(self, queue_name: str):
-        payload = self._write_string(queue_name)
-        self._write_frame(CommandType.ENSURE_QUEUE, payload)
-
-        _, resp_payload = self._read_frame()
-        status = struct.unpack("B", resp_payload[:1])[0]
+        status, _ = self._request(
+            CommandType.ENSURE_QUEUE, self._write_string(queue_name)
+        )
 
         if status != StatusCode.OK:
             raise BBMBError(f"Ensure queue failed with status: {status}")
@@ -181,10 +191,7 @@ class Client:
         payload += self._write_bytes(encoded)
         payload += self._write_string(checksum)
 
-        self._write_frame(CommandType.ADD_MESSAGE, payload)
-
-        _, resp_payload = self._read_frame()
-        status = struct.unpack("B", resp_payload[:1])[0]
+        status, resp_payload = self._request(CommandType.ADD_MESSAGE, payload)
 
         if status == StatusCode.OK:
             guid, _ = self._read_string(resp_payload, 1)
@@ -206,10 +213,7 @@ class Client:
         if wait_seconds > 0:
             payload += struct.pack(">I", wait_seconds)
 
-        self._write_frame(CommandType.PICKUP_WITH_RECEIPT, payload)
-
-        _, resp_payload = self._read_frame()
-        status = struct.unpack("B", resp_payload[:1])[0]
+        status, resp_payload = self._request(CommandType.PICKUP_WITH_RECEIPT, payload)
 
         if status == StatusCode.OK:
             offset = 1
@@ -234,10 +238,7 @@ class Client:
             raise BBMBError("Missing pickup receipt")
         payload = self._write_string(queue_name) + self._write_string(guid)
         payload += self._write_string(receipt)
-        self._write_frame(CommandType.ACKNOWLEDGE, payload)
-
-        _, resp_payload = self._read_frame()
-        status = struct.unpack("B", resp_payload[:1])[0]
+        status, _ = self._request(CommandType.ACKNOWLEDGE, payload)
 
         if status == StatusCode.OK:
             return

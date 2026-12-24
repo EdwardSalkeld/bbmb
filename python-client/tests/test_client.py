@@ -1,8 +1,9 @@
 import hashlib
+import io
 import socket
 import struct
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from bbmb_client.client import (
     MAX_MESSAGE_SIZE,
@@ -13,6 +14,31 @@ from bbmb_client.client import (
 
 
 class ClientTests(unittest.TestCase):
+    def test_operations_reject_malformed_response(self):
+        client = Client()
+        operations = [
+            (1, client.ensure_queue, ("q",)),
+            (2, client.add_message, ("q", "content")),
+            (5, client.pickup_with_receipt, ("q",)),
+            (6, client.acknowledge, ("q", "guid", "receipt")),
+            (7, client.list_available_queues, ()),
+        ]
+        for command, operation, args in operations:
+            cases = [
+                ("Unexpected response command", struct.pack(">IBB", 2, 0xFF, 0)),
+                ("Missing response status", struct.pack(">IB", 1, command)),
+                ("Invalid response frame length", struct.pack(">I", 0)),
+            ]
+            for reason, response in cases:
+                with self.subTest(operation=operation.__name__, reason=reason):
+                    sock = Mock(spec=socket.socket)
+                    sock.recv.side_effect = io.BytesIO(response).read
+                    client.sock = sock
+                    with self.assertRaisesRegex(BBMBError, reason):
+                        operation(*args)
+                    if reason == "Invalid response frame length":
+                        sock.recv.assert_called_once_with(4)
+
     def test_list_available_queues(self):
         client = Client()
         with patch.object(client, "_write_frame") as send, patch.object(
@@ -21,7 +47,7 @@ class ClientTests(unittest.TestCase):
             receive.return_value = (7, b"\0" + client._write_string("work.é"))
             self.assertEqual(client.list_available_queues("work."), ["work.é"])
             send.assert_called_once_with(7, client._write_string("work."))
-            for response in [(6, b"\0"), (7, b""), (7, b"\0\1"), (7, b"\5")]:
+            for response in [(7, b"\0\1"), (7, b"\5")]:
                 receive.return_value = response
                 with self.assertRaises(BBMBError):
                     client.list_available_queues()
