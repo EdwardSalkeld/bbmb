@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestReopen(t *testing.T) {
@@ -61,6 +62,58 @@ func TestReopen(t *testing.T) {
 	got, err = q.PickupWithReceipt(60, 0)
 	if err != nil || got.Content != "last" {
 		t.Fatalf("FIFO: %v %v", got, err)
+	}
+}
+
+func TestRequeueRestoredLease(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queues.db")
+	m, err := OpenManager(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if err := m.EnsureQueue("jobs"); err != nil {
+		t.Fatal(err)
+	}
+	q, _ := m.GetQueue("jobs")
+	for _, id := range []string{"first", "second"} {
+		if err := q.Add(&Message{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := q.PickupWithReceipt(60, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m, err = OpenManager(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	q, _ = m.GetQueue("jobs")
+	if got := q.RequeueTimedOut(); got != 0 || q.AvailableCount() != 1 {
+		t.Fatalf("before expiry: requeued %d, available %d", got, q.AvailableCount())
+	}
+	// Move the restored deadline into the past without sleeping.
+	q.messages[0].TimeoutAt = time.Time{}
+	if got := q.RequeueTimedOut(); got != 1 || q.AvailableCount() != 2 {
+		t.Fatalf("after expiry: requeued %d, available %d", got, q.AvailableCount())
+	}
+	if got := q.RequeueTimedOut(); got != 0 {
+		t.Fatalf("repeated expiry: requeued %d", got)
+	}
+	redelivery, err := q.PickupWithReceipt(60, 0)
+	if err != nil || redelivery.ID != first.ID || redelivery.Receipt == first.Receipt {
+		t.Fatalf("redelivery: %v %v", redelivery, err)
+	}
+	if err := q.Acknowledge(redelivery.ID, redelivery.Receipt); err != nil {
+		t.Fatal(err)
+	}
+	if len(q.leased) != 0 {
+		t.Fatal("acknowledged message retained in timeout scan")
 	}
 }
 

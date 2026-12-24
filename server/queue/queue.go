@@ -19,6 +19,8 @@ type Queue struct {
 	db       *bolt.DB
 	name     string
 	messages []*Message
+	// Only leased messages are candidates for the periodic timeout scan.
+	leased map[*Message]struct{}
 	// Discovery and metrics can read this without waiting for disk writes.
 	available atomic.Int64
 	mu        sync.Mutex
@@ -49,9 +51,19 @@ func (q *Queue) Add(msg *Message) error {
 
 func (q *Queue) appendMessage(msg *Message) {
 	q.messages = append(q.messages, msg)
-	if msg.State == StateAvailable {
+	switch msg.State {
+	case StateAvailable:
 		q.available.Add(1)
+	case StatePickedUp:
+		q.trackLease(msg)
 	}
+}
+
+func (q *Queue) trackLease(msg *Message) {
+	if q.leased == nil {
+		q.leased = make(map[*Message]struct{})
+	}
+	q.leased[msg] = struct{}{}
 }
 
 func (q *Queue) PickupWithReceipt(timeoutSeconds, waitSeconds int) (*Message, error) {
@@ -109,6 +121,7 @@ func (q *Queue) Acknowledge(id, receipt string) error {
 				}
 			}
 			q.messages = slices.Delete(q.messages, i, i+1)
+			delete(q.leased, msg)
 			return nil
 		}
 	}
@@ -120,12 +133,17 @@ func (q *Queue) RequeueTimedOut() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
+	if len(q.leased) == 0 {
+		return 0
+	}
+
 	count := 0
 	now := time.Now()
 
-	for _, msg := range q.messages {
-		if msg.State == StatePickedUp && now.After(msg.TimeoutAt) {
+	for msg := range q.leased {
+		if now.After(msg.TimeoutAt) {
 			msg.State = StateAvailable
+			delete(q.leased, msg)
 			count++
 		}
 	}
@@ -169,6 +187,7 @@ func (q *Queue) pickupAvailableLocked(timeoutSeconds int) (*Message, error) {
 			q.available.Add(-1)
 			msg.TimeoutAt = deadline
 			msg.Receipt = receipt
+			q.trackLease(msg)
 			// Redelivery must never change a receipt already handed to another worker.
 			delivery := *msg
 			return &delivery, nil
