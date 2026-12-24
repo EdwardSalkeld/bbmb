@@ -35,6 +35,32 @@ func BenchmarkListAvailableQueues(b *testing.B) {
 	}
 }
 
+func BenchmarkRequeueTimedOut(b *testing.B) {
+	for _, pending := range []int{0, 10000} {
+		for _, leased := range []int{0, 10} {
+			b.Run(fmt.Sprintf("Pending%d/Leased%d", pending, leased), func(b *testing.B) {
+				q := NewQueue("jobs")
+				for range pending + leased {
+					if err := q.Add(&Message{}); err != nil {
+						b.Fatal(err)
+					}
+				}
+				for range leased {
+					if _, err := q.PickupWithReceipt(3600, 0); err != nil {
+						b.Fatal(err)
+					}
+				}
+				b.ReportAllocs()
+				for b.Loop() {
+					if q.RequeueTimedOut() != 0 {
+						b.Fatal("unexpected lease expiry")
+					}
+				}
+			})
+		}
+	}
+}
+
 // Keep queue depth and database size bounded so faster revisions do not
 // accumulate more backlog during a timed sample.
 func BenchmarkDelivery(b *testing.B) {
