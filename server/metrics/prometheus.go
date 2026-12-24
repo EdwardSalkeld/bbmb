@@ -155,8 +155,13 @@ func escapeLabelValue(value string) string {
 
 func (c *Collector) StartServer(address string) {
 	http.Handle("/metrics", c)
+	server := &http.Server{
+		Addr:              address,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       time.Minute,
+	}
 	log.Printf("Metrics server listening on %s", address)
-	if err := http.ListenAndServe(address, nil); err != nil {
+	if err := server.ListenAndServe(); err != nil {
 		log.Fatalf("Failed to start metrics server: %v", err)
 	}
 }
