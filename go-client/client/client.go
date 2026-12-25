@@ -43,14 +43,22 @@ func (c *Client) Close() error {
 	return nil
 }
 
-func (c *Client) EnsureQueue(queueName string) error {
-	payload := encodeEnsureQueue(queueName)
-
-	if err := writeFrame(c.conn, CmdEnsureQueue, payload); err != nil {
-		return err
+func (c *Client) request(command CommandType, payload []byte) ([]byte, error) {
+	if err := writeFrame(c.conn, command, payload); err != nil {
+		return nil, err
 	}
+	responseCommand, responsePayload, err := readFrame(c.conn)
+	if err != nil {
+		return nil, err
+	}
+	if responseCommand != command {
+		return nil, fmt.Errorf("unexpected command: %d (expected %d)", responseCommand, command)
+	}
+	return responsePayload, nil
+}
 
-	_, respPayload, err := readFrame(c.conn)
+func (c *Client) EnsureQueue(queueName string) error {
+	respPayload, err := c.request(CmdEnsureQueue, encodeEnsureQueue(queueName))
 	if err != nil {
 		return err
 	}
@@ -77,11 +85,7 @@ func (c *Client) AddMessage(queueName, content string) (string, error) {
 
 	payload := encodeAddMessage(queueName, content, checksum)
 
-	if err := writeFrame(c.conn, CmdAddMessage, payload); err != nil {
-		return "", err
-	}
-
-	_, respPayload, err := readFrame(c.conn)
+	respPayload, err := c.request(CmdAddMessage, payload)
 	if err != nil {
 		return "", err
 	}
@@ -119,11 +123,7 @@ type Delivery struct {
 func (c *Client) PickupWithReceipt(queueName string, timeoutSeconds int, waitSeconds ...int) (*Delivery, error) {
 	payload := encodePickupMessage(queueName, timeoutSeconds, waitSeconds...)
 
-	if err := writeFrame(c.conn, CmdPickupWithReceipt, payload); err != nil {
-		return nil, err
-	}
-
-	_, respPayload, err := readFrame(c.conn)
+	respPayload, err := c.request(CmdPickupWithReceipt, payload)
 	if err != nil {
 		return nil, err
 	}
@@ -150,11 +150,7 @@ func (c *Client) Acknowledge(queueName, guid, receipt string) error {
 		return errors.New("missing pickup receipt")
 	}
 	payload := encodeAcknowledge(queueName, guid, receipt)
-	if err := writeFrame(c.conn, CmdAcknowledge, payload); err != nil {
-		return err
-	}
-
-	_, respPayload, err := readFrame(c.conn)
+	respPayload, err := c.request(CmdAcknowledge, payload)
 	if err != nil {
 		return err
 	}
@@ -179,15 +175,9 @@ func (c *Client) Acknowledge(queueName, guid, receipt string) error {
 // ListAvailableQueues returns sorted queue names with work available for pickup.
 // An empty prefix matches all names. Discovery never leases messages.
 func (c *Client) ListAvailableQueues(prefix string) ([]string, error) {
-	if err := writeFrame(c.conn, CmdListAvailableQueues, writeString(prefix)); err != nil {
-		return nil, err
-	}
-	cmd, payload, err := readFrame(c.conn)
+	payload, err := c.request(CmdListAvailableQueues, writeString(prefix))
 	if err != nil {
 		return nil, err
-	}
-	if cmd != CmdListAvailableQueues {
-		return nil, fmt.Errorf("unexpected command: %d", cmd)
 	}
 	return decodeListAvailableQueuesResponse(payload)
 }
