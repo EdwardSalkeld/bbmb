@@ -14,6 +14,9 @@ const (
 	CmdPickupWithReceipt   CommandType = 0x05
 	CmdAcknowledge         CommandType = 0x06
 	CmdListAvailableQueues CommandType = 0x07
+	CmdPutFile             CommandType = 0x08
+	CmdGetFile             CommandType = 0x09
+	CmdDeleteFile          CommandType = 0x0A
 )
 
 type StatusCode byte
@@ -27,7 +30,10 @@ const (
 	StatusInternalError   StatusCode = 0x05
 )
 
-const MaxMessageSize = 1024 * 1024
+const (
+	MaxMessageSize = 1024 * 1024
+	MaxFileSize    = 64 * 1024 * 1024
+)
 
 func writeFrame(w io.Writer, cmdType CommandType, payload []byte) error {
 	length := uint32(len(payload) + 1)

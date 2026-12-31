@@ -9,6 +9,9 @@ const (
 	CmdPickupWithReceipt   CommandType = 0x05
 	CmdAcknowledge         CommandType = 0x06
 	CmdListAvailableQueues CommandType = 0x07
+	CmdPutFile             CommandType = 0x08
+	CmdGetFile             CommandType = 0x09
+	CmdDeleteFile          CommandType = 0x0A
 )
 
 type StatusCode byte
@@ -22,7 +25,11 @@ const (
 	StatusInternalError   StatusCode = 0x05
 )
 
-const MaxMessageSize = 1024 * 1024 // 1MB
+const (
+	MaxMessageSize = 1024 * 1024 // 1MB
+	// Files stay on disk, so their limit can be higher than the message limit.
+	MaxFileSize = 64 * 1024 * 1024 // 64MB
+)
 
 type EnsureQueueRequest struct {
 	QueueName string

@@ -20,13 +20,17 @@ func ReadFrame(r io.Reader) (CommandType, []byte, error) {
 		return 0, nil, io.ErrUnexpectedEOF
 	}
 
-	if length > MaxMessageSize+1024 {
-		return 0, nil, ErrMessageTooLarge
-	}
-
 	var cmdType CommandType
 	if err := binary.Read(r, binary.BigEndian, &cmdType); err != nil {
 		return 0, nil, err
+	}
+
+	limit := uint32(MaxMessageSize + 1024)
+	if cmdType == CmdPutFile {
+		limit = MaxFileSize + 1024
+	}
+	if length > limit {
+		return 0, nil, ErrMessageTooLarge
 	}
 
 	payload := make([]byte, length-1)
@@ -228,4 +232,36 @@ func EncodeListAvailableQueuesResponse(names []string) []byte {
 		payload = append(payload, name...)
 	}
 	return payload
+}
+
+// File bytes run to the end of the frame, so they need no length prefix.
+func DecodePutFile(payload []byte) (checksum string, data []byte, err error) {
+	checksum, offset, err := readString(payload, 0)
+	if err != nil {
+		return "", nil, err
+	}
+	return checksum, payload[offset:], nil
+}
+
+func EncodePutFileResponse(id string) []byte {
+	return append([]byte{byte(StatusOK)}, writeString(id)...)
+}
+
+// DecodeFileID reads the payload shared by the get and delete commands.
+func DecodeFileID(payload []byte) (string, error) {
+	id, end, err := readString(payload, 0)
+	if err != nil {
+		return "", err
+	}
+	if end != len(payload) {
+		return "", errors.New("unexpected data after file ID")
+	}
+	return id, nil
+}
+
+func EncodeGetFileResponse(checksum string, data []byte) []byte {
+	buf := make([]byte, 0, 1+4+len(checksum)+len(data))
+	buf = append(buf, byte(StatusOK))
+	buf = append(buf, writeString(checksum)...)
+	return append(buf, data...)
 }

@@ -3,11 +3,13 @@ package tcp
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"net"
 	"time"
 
+	"github.com/edsalkeld/bbmb/server/files"
 	"github.com/edsalkeld/bbmb/server/metrics"
 	"github.com/edsalkeld/bbmb/server/protocol"
 	"github.com/edsalkeld/bbmb/server/queue"
@@ -16,13 +18,15 @@ import (
 type Server struct {
 	address   string
 	manager   *queue.Manager
+	files     *files.Store
 	collector *metrics.Collector
 }
 
-func NewServer(address string, manager *queue.Manager, collector *metrics.Collector) *Server {
+func NewServer(address string, manager *queue.Manager, store *files.Store, collector *metrics.Collector) *Server {
 	return &Server{
 		address:   address,
 		manager:   manager,
+		files:     store,
 		collector: collector,
 	}
 }
@@ -80,6 +84,12 @@ func (s *Server) handleConnection(conn net.Conn) {
 			response = s.handlePickupMessage(payload)
 		case protocol.CmdAcknowledge:
 			response = s.handleAcknowledge(payload)
+		case protocol.CmdPutFile:
+			response = s.handlePutFile(payload)
+		case protocol.CmdGetFile:
+			response = s.handleGetFile(payload)
+		case protocol.CmdDeleteFile:
+			response = s.handleDeleteFile(payload)
 		default:
 			log.Printf("unknown command type: %d", cmdType)
 			return
@@ -245,4 +255,53 @@ func (s *Server) handleAcknowledge(payload []byte) []byte {
 	return protocol.EncodeAcknowledgeResponse(&protocol.AcknowledgeResponse{
 		Status: protocol.StatusOK,
 	})
+}
+
+func (s *Server) handlePutFile(payload []byte) []byte {
+	checksum, data, err := protocol.DecodePutFile(payload)
+	if err != nil {
+		return []byte{byte(protocol.StatusInternalError)}
+	}
+	if len(data) > protocol.MaxFileSize {
+		return []byte{byte(protocol.StatusMessageTooLarge)}
+	}
+	if files.Checksum(data) != checksum {
+		return []byte{byte(protocol.StatusInvalidChecksum)}
+	}
+	id, err := s.files.Put(checksum, data)
+	if err != nil {
+		return fileErrorResponse("write", err)
+	}
+	return protocol.EncodePutFileResponse(id)
+}
+
+func (s *Server) handleGetFile(payload []byte) []byte {
+	id, err := protocol.DecodeFileID(payload)
+	if err != nil {
+		return []byte{byte(protocol.StatusInternalError)}
+	}
+	checksum, data, err := s.files.Get(id)
+	if err != nil {
+		return fileErrorResponse("read", err)
+	}
+	return protocol.EncodeGetFileResponse(checksum, data)
+}
+
+func (s *Server) handleDeleteFile(payload []byte) []byte {
+	id, err := protocol.DecodeFileID(payload)
+	if err != nil {
+		return []byte{byte(protocol.StatusInternalError)}
+	}
+	if err := s.files.Delete(id); err != nil {
+		return fileErrorResponse("delete", err)
+	}
+	return []byte{byte(protocol.StatusOK)}
+}
+
+func fileErrorResponse(operation string, err error) []byte {
+	if errors.Is(err, files.ErrNotFound) {
+		return []byte{byte(protocol.StatusNotFound)}
+	}
+	log.Printf("File %s failed: %v", operation, err)
+	return []byte{byte(protocol.StatusInternalError)}
 }

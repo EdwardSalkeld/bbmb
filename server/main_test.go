@@ -36,7 +36,7 @@ func TestParseConfigOverridesPorts(t *testing.T) {
 	}
 }
 
-func TestParseConfigRejectsOutOfRangePorts(t *testing.T) {
+func TestParseConfigRejectsInvalidValues(t *testing.T) {
 	testCases := []struct {
 		name string
 		args []string
@@ -44,6 +44,7 @@ func TestParseConfigRejectsOutOfRangePorts(t *testing.T) {
 		{name: "zero broker port", args: []string{"--port", "0"}},
 		{name: "negative metrics port", args: []string{"--metrics-port", "-1"}},
 		{name: "broker port too large", args: []string{"--port", "70000"}},
+		{name: "zero file lifetime", args: []string{"--file-ttl", "0s"}},
 	}
 
 	for _, tc := range testCases {

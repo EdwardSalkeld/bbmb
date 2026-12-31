@@ -9,11 +9,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/edsalkeld/bbmb/server/files"
 	"github.com/edsalkeld/bbmb/server/queue"
 )
 
 type Collector struct {
 	manager           *queue.Manager
+	files             *files.Store
 	startTime         time.Time
 	messagesAdded     atomic.Uint64
 	messagesPickedUp  atomic.Uint64
@@ -25,9 +27,10 @@ type Collector struct {
 	activeConnections atomic.Int32
 }
 
-func NewCollector(manager *queue.Manager) *Collector {
+func NewCollector(manager *queue.Manager, store *files.Store) *Collector {
 	return &Collector{
 		manager:   manager,
+		files:     store,
 		startTime: time.Now(),
 	}
 }
@@ -127,6 +130,18 @@ func (c *Collector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "# HELP bbmb_active_connections Current number of active connections\n")
 	fmt.Fprintf(w, "# TYPE bbmb_active_connections gauge\n")
 	fmt.Fprintf(w, "bbmb_active_connections %d\n", c.activeConnections.Load())
+
+	if count, size, err := c.files.Usage(); err != nil {
+		log.Printf("File usage unavailable: %v", err)
+	} else {
+		fmt.Fprintf(w, "# HELP bbmb_files Files currently stored\n")
+		fmt.Fprintf(w, "# TYPE bbmb_files gauge\n")
+		fmt.Fprintf(w, "bbmb_files %d\n", count)
+
+		fmt.Fprintf(w, "# HELP bbmb_files_bytes Disk space used by stored files in bytes\n")
+		fmt.Fprintf(w, "# TYPE bbmb_files_bytes gauge\n")
+		fmt.Fprintf(w, "bbmb_files_bytes %d\n", size)
+	}
 
 	queues := c.manager.GetAllQueues()
 	fmt.Fprintf(w, "# HELP bbmb_queue_messages_total Total messages in queue\n")

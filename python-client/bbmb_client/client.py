@@ -36,6 +36,9 @@ class CommandType:
     PICKUP_WITH_RECEIPT = 0x05
     ACKNOWLEDGE = 0x06
     LIST_AVAILABLE_QUEUES = 0x07
+    PUT_FILE = 0x08
+    GET_FILE = 0x09
+    DELETE_FILE = 0x0A
 
 
 class StatusCode:
@@ -48,6 +51,7 @@ class StatusCode:
 
 
 MAX_MESSAGE_SIZE = 1024 * 1024  # 1MB
+MAX_FILE_SIZE = 64 * 1024 * 1024  # 64MB
 
 
 @dataclass
@@ -127,13 +131,13 @@ class Client:
 
     def _recv_exactly(self, n: int) -> bytes:
         sock = self._require_socket()
-        data = b""
+        data = bytearray()
         while len(data) < n:
-            chunk = sock.recv(n - len(data))
+            chunk = sock.recv(min(n - len(data), 1024 * 1024))
             if not chunk:
                 raise BBMBError("Connection closed by server")
             data += chunk
-        return data
+        return bytes(data)
 
     def _write_string(self, s: str) -> bytes:
         return self._write_bytes(s.encode("utf-8"))
@@ -248,3 +252,43 @@ class Client:
             raise ServerError("Server internal error")
         else:
             raise BBMBError(f"Unexpected status: {status}")
+
+    def put_file(self, data: bytes) -> str:
+        """Store data in the broker and return an ID to send in a message.
+
+        The broker deletes the file after its configured lifetime.
+        """
+        if len(data) > MAX_FILE_SIZE:
+            raise MessageTooLargeError("File exceeds 64MB limit")
+        checksum = hashlib.sha256(data).hexdigest()
+        response = self._file_request(
+            CommandType.PUT_FILE, self._write_string(checksum) + data
+        )
+        file_id, _ = self._read_string(response, 1)
+        return file_id
+
+    def get_file(self, file_id: str) -> bytes:
+        """Fetch a file, leaving it in place so a retry can fetch it again."""
+        response = self._file_request(CommandType.GET_FILE, self._write_string(file_id))
+        checksum, offset = self._read_string(response, 1)
+        data = response[offset:]
+        if hashlib.sha256(data).hexdigest() != checksum:
+            raise InvalidChecksumError("File does not match its checksum")
+        return data
+
+    def delete_file(self, file_id: str) -> None:
+        self._file_request(CommandType.DELETE_FILE, self._write_string(file_id))
+
+    def _file_request(self, command: int, payload: bytes) -> bytes:
+        status, response = self._request(command, payload)
+        if status == StatusCode.OK:
+            return response
+        if status == StatusCode.NOT_FOUND:
+            raise NotFoundError("File not found")
+        if status == StatusCode.INVALID_CHECKSUM:
+            raise InvalidChecksumError("Server rejected checksum")
+        if status == StatusCode.MESSAGE_TOO_LARGE:
+            raise MessageTooLargeError("File too large")
+        if status == StatusCode.INTERNAL_ERROR:
+            raise ServerError("Server internal error")
+        raise BBMBError(f"Unexpected status: {status}")

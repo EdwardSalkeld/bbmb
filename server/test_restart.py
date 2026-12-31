@@ -10,7 +10,12 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from bbmb_client.client import Client, NotFoundError, QueueEmptyError
+from bbmb_client.client import (
+    MAX_FILE_SIZE,
+    Client,
+    NotFoundError,
+    QueueEmptyError,
+)
 
 
 def free_port():
@@ -77,6 +82,21 @@ class RestartTest(unittest.TestCase):
         client.pickup_with_receipt("jobs.a", 0)
         client = self.restart()
         self.assertEqual(client.list_available_queues("jobs."), ["jobs.a"])
+
+    def test_files_survive_restart(self):
+        client = self.start()
+        data = os.urandom(MAX_FILE_SIZE)
+        file_id = client.put_file(data)
+        empty_id = client.put_file(b"")
+        client = self.restart()
+        self.assertEqual(client.get_file(file_id), data)
+        self.assertEqual(client.get_file(empty_id), b"")
+        client.delete_file(file_id)
+        with self.assertRaises(NotFoundError):
+            client.get_file(file_id)
+        # The connection stays usable for ordinary messages.
+        client.add_message("jobs", empty_id)
+        self.assertEqual(client.pickup_with_receipt("jobs").content, empty_id)
 
     def test_receipts_survive_restart(self):
         client = self.start()

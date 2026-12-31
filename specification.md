@@ -63,6 +63,23 @@ including the command byte), return 0x04 alone. Retry with a narrower prefix.
 This read is advisory, with no lease, wait or atomic snapshot across queues.
 It uses the same availability state as pickup and the metrics endpoint.
 
+## Files (0x08 PUT_FILE, 0x09 GET_FILE, 0x0A DELETE_FILE)
+
+- 0x08 takes the lowercase hex SHA-256 as a string, then the raw file bytes
+  through the end of the frame. Success returns 0x00 and an opaque ID string.
+  A wrong checksum returns 0x03.
+- 0x09 takes an ID. Success returns 0x00, the checksum string, then the raw
+  bytes through the end of the frame. Clients verify the checksum.
+- 0x0A takes an ID and returns 0x00.
+
+Unknown, expired or deleted IDs return 0x02. Malformed frames and storage
+failures return 0x05. Files may be up to 64 MiB; the frame limit for 0x08 is
+64 MiB + 1024 bytes including the command byte. Exceeding it closes the
+connection. Other commands keep the 1 MiB + 1024 byte limit.
+
+Files are kept outside the queue database in `<db>.files` and deleted once
+older than `--file-ttl`. They are never loaded at startup.
+
 ## observability
 
 the server should expose prometheus style stats

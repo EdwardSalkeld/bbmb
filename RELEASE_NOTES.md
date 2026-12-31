@@ -1,3 +1,11 @@
+## File store after v21
+
+Upgrade the server before calling the file commands. Older servers close
+connections on unknown commands. Existing clients and databases work unchanged.
+Files are stored in a new `<db>.files` directory beside the database, so the
+broker needs write access to the database's directory. An older broker ignores
+that directory, so rolling back is safe but stored files are unavailable.
+
 ## Queue discovery after v16
 
 Upgrade the server before calling `ListAvailableQueues` or

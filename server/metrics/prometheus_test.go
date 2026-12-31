@@ -5,13 +5,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edsalkeld/bbmb/server/files"
 	"github.com/edsalkeld/bbmb/server/queue"
 )
 
 func TestServeHTTPQueueMetricMetadataEmittedOnce(t *testing.T) {
 	manager := queue.NewManager()
 	manager.EnsureQueue("q")
-	collector := NewCollector(manager)
+	collector := NewCollector(manager, newStore(t))
 
 	req := httptest.NewRequest("GET", "/metrics", nil)
 	rec := httptest.NewRecorder()
@@ -36,7 +37,7 @@ func TestServeHTTPEscapesQueueLabelValue(t *testing.T) {
 	manager := queue.NewManager()
 	queueName := "a\"b\\c\nd"
 	manager.EnsureQueue(queueName)
-	collector := NewCollector(manager)
+	collector := NewCollector(manager, newStore(t))
 
 	req := httptest.NewRequest("GET", "/metrics", nil)
 	rec := httptest.NewRecorder()
@@ -50,7 +51,7 @@ func TestServeHTTPEscapesQueueLabelValue(t *testing.T) {
 
 func TestServeHTTPIncludesLongPollMetrics(t *testing.T) {
 	manager := queue.NewManager()
-	collector := NewCollector(manager)
+	collector := NewCollector(manager, newStore(t))
 	collector.IncrPickupWaits()
 	collector.IncrPickupWaits()
 	collector.ObservePickupWaitDuration(1500000000)
@@ -69,5 +70,29 @@ func TestServeHTTPIncludesLongPollMetrics(t *testing.T) {
 	}
 	if !strings.Contains(body, "bbmb_empty_after_wait_total 1") {
 		t.Fatalf("expected empty-after-wait metric, got: %s", body)
+	}
+}
+
+func newStore(t *testing.T) *files.Store {
+	t.Helper()
+	store, err := files.Open(t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func TestServeHTTPIncludesFileMetrics(t *testing.T) {
+	store := newStore(t)
+	data := []byte("data")
+	if _, err := store.Put(files.Checksum(data), data); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	NewCollector(queue.NewManager(), store).ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	for _, want := range []string{"\nbbmb_files 1\n", "\nbbmb_files_bytes 68\n"} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("missing %q in: %s", want, rec.Body.String())
+		}
 	}
 }

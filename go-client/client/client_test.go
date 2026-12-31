@@ -1,6 +1,10 @@
 package client
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -38,6 +42,31 @@ func TestClientValidatesResponseCommand(t *testing.T) {
 			return err
 		}},
 	}
+	fileData := []byte("binary\x00\xff")
+	sum := sha256.Sum256(fileData)
+	file := append([]byte{byte(StatusOK)}, writeString(hex.EncodeToString(sum[:]))...)
+	file = append(file, fileData...)
+	tests = append(tests, []struct {
+		name    string
+		command CommandType
+		payload []byte
+		call    func(*Client) error
+	}{
+		{"put file", CmdPutFile, append([]byte{byte(StatusOK)}, writeString("id")...), func(c *Client) error {
+			_, err := c.PutFile(fileData)
+			return err
+		}},
+		{"get file", CmdGetFile, file, func(c *Client) error {
+			got, err := c.GetFile("id")
+			if err == nil && !bytes.Equal(got, fileData) {
+				return errors.New("wrong file data")
+			}
+			return err
+		}},
+		{"delete file", CmdDeleteFile, ok, func(c *Client) error {
+			return c.DeleteFile("id")
+		}},
+	}...)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			clientConn, serverConn := net.Pipe()
@@ -78,5 +107,33 @@ func TestClientValidatesResponseCommand(t *testing.T) {
 				t.Fatalf("test server: %v", err)
 			}
 		})
+	}
+}
+
+func TestFileErrors(t *testing.T) {
+	corrupt := append([]byte{byte(StatusOK)}, writeString(strings.Repeat("0", 64))...)
+	for _, tt := range []struct {
+		response []byte
+		want     error
+	}{
+		{[]byte{byte(StatusNotFound)}, ErrNotFound},
+		{[]byte{byte(StatusInternalError)}, ErrServerError},
+		{append(corrupt, "data"...), ErrInvalidChecksum},
+	} {
+		clientConn, serverConn := net.Pipe()
+		go func() {
+			defer serverConn.Close()
+			if _, _, err := readFrame(serverConn); err == nil {
+				_ = writeFrame(serverConn, CmdGetFile, tt.response)
+			}
+		}()
+		c := &Client{conn: clientConn}
+		if _, err := c.GetFile("id"); !errors.Is(err, tt.want) {
+			t.Errorf("GetFile = %v, want %v", err, tt.want)
+		}
+		clientConn.Close()
+	}
+	if _, err := (&Client{}).PutFile(make([]byte, MaxFileSize+1)); !errors.Is(err, ErrMessageTooLarge) {
+		t.Errorf("PutFile = %v", err)
 	}
 }
