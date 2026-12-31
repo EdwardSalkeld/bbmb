@@ -214,3 +214,20 @@ func TestAvailableQueuesCodec(t *testing.T) {
 		t.Fatal("expected oversized result error")
 	}
 }
+
+func TestReadFrameLimitDependsOnCommand(t *testing.T) {
+	size := MaxMessageSize + 2048
+	for command, want := range map[CommandType]error{CmdAddMessage: ErrMessageTooLarge, CmdPutFile: nil} {
+		var buf bytes.Buffer
+		if err := WriteFrame(&buf, command, make([]byte, size)); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := ReadFrame(&buf); err != want {
+			t.Errorf("command %d: got %v, want %v", command, err, want)
+		}
+	}
+	oversized := []byte{0x04, 0x00, 0x04, 0x01, byte(CmdPutFile)}
+	if _, _, err := ReadFrame(bytes.NewReader(oversized)); err != ErrMessageTooLarge {
+		t.Errorf("oversized file: %v", err)
+	}
+}

@@ -1,17 +1,19 @@
 package tcp
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 	"time"
 
+	"github.com/edsalkeld/bbmb/server/files"
 	"github.com/edsalkeld/bbmb/server/metrics"
 	"github.com/edsalkeld/bbmb/server/protocol"
 	"github.com/edsalkeld/bbmb/server/queue"
 )
 
 func TestHandlePickupMessageWaitZeroIsNonBlocking(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	payload := encodePickupPayload("q", 30, 0, true)
 
 	start := time.Now()
@@ -27,7 +29,7 @@ func TestHandlePickupMessageWaitZeroIsNonBlocking(t *testing.T) {
 }
 
 func TestHandlePickupMessageWaitBlocksAndWakesOnAdd(t *testing.T) {
-	s, manager := newTestServer()
+	s, manager := newTestServer(t)
 	manager.EnsureQueue("q")
 	q, _ := manager.GetQueue("q")
 
@@ -56,7 +58,7 @@ func TestHandlePickupMessageWaitBlocksAndWakesOnAdd(t *testing.T) {
 }
 
 func TestHandlePickupMessageWithoutWait(t *testing.T) {
-	s, manager := newTestServer()
+	s, manager := newTestServer(t)
 	manager.EnsureQueue("q")
 	q, _ := manager.GetQueue("q")
 	msg, _ := queue.NewMessage("hello", "check")
@@ -68,10 +70,50 @@ func TestHandlePickupMessageWithoutWait(t *testing.T) {
 	}
 }
 
-func newTestServer() (*Server, *queue.Manager) {
+func TestFileCommands(t *testing.T) {
+	s, _ := newTestServer(t)
+	str := func(value string) []byte {
+		return append(binary.BigEndian.AppendUint32(nil, uint32(len(value))), value...)
+	}
+	data := "binary\x00\xff"
+	put := s.handlePutFile(append(str(files.Checksum([]byte(data))), data...))
+	if protocol.StatusCode(put[0]) != protocol.StatusOK {
+		t.Fatalf("put: %v", put)
+	}
+	id := put[1:]
+	want := append([]byte{byte(protocol.StatusOK)}, str(files.Checksum([]byte(data)))...)
+	if got := s.handleGetFile(id); !bytes.Equal(got, append(want, data...)) {
+		t.Fatalf("get: %q", got)
+	}
+	for _, tt := range []struct {
+		name string
+		got  []byte
+		want protocol.StatusCode
+	}{
+		{"wrong checksum", s.handlePutFile(append(str("wrong"), data...)), protocol.StatusInvalidChecksum},
+		{"malformed put", s.handlePutFile([]byte{1}), protocol.StatusInternalError},
+		{"malformed get", s.handleGetFile(append(id, 0)), protocol.StatusInternalError},
+		{"malformed delete", s.handleDeleteFile(nil), protocol.StatusInternalError},
+		{"path traversal", s.handleGetFile(str("../queues.db")), protocol.StatusNotFound},
+		{"delete", s.handleDeleteFile(id), protocol.StatusOK},
+		{"repeated delete", s.handleDeleteFile(id), protocol.StatusNotFound},
+		{"get deleted", s.handleGetFile(id), protocol.StatusNotFound},
+	} {
+		if !bytes.Equal(tt.got, []byte{byte(tt.want)}) {
+			t.Errorf("%s: got %v, want %d", tt.name, tt.got, tt.want)
+		}
+	}
+}
+
+func newTestServer(t *testing.T) (*Server, *queue.Manager) {
+	t.Helper()
 	manager := queue.NewManager()
-	collector := metrics.NewCollector(manager)
-	return NewServer("127.0.0.1:0", manager, collector), manager
+	store, err := files.Open(t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	collector := metrics.NewCollector(manager, store)
+	return NewServer("127.0.0.1:0", manager, store, collector), manager
 }
 
 func encodePickupPayload(queueName string, timeoutSeconds int, waitSeconds int, includeWait bool) []byte {
@@ -90,7 +132,7 @@ func encodePickupPayload(queueName string, timeoutSeconds int, waitSeconds int, 
 }
 
 func TestLongPollMissingQueueReturnsImmediately(t *testing.T) {
-	s, manager := newTestServer()
+	s, manager := newTestServer(t)
 	start := time.Now()
 	resp := s.handlePickupMessage(encodePickupPayload("missing", 30, 2, true))
 	if protocol.StatusCode(resp[0]) != protocol.StatusEmptyQueue || time.Since(start) >= time.Second {

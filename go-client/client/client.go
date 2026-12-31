@@ -10,7 +10,7 @@ import (
 
 var (
 	ErrQueueEmpty      = errors.New("queue is empty")
-	ErrNotFound        = errors.New("message not found")
+	ErrNotFound        = errors.New("not found")
 	ErrInvalidChecksum = errors.New("invalid checksum")
 	ErrMessageTooLarge = errors.New("message too large")
 	ErrServerError     = errors.New("server internal error")
@@ -180,4 +180,73 @@ func (c *Client) ListAvailableQueues(prefix string) ([]string, error) {
 		return nil, err
 	}
 	return decodeListAvailableQueuesResponse(payload)
+}
+
+// PutFile stores data in the broker and returns an ID to send in a message.
+// The broker deletes the file after its configured lifetime.
+func (c *Client) PutFile(data []byte) (string, error) {
+	if len(data) > MaxFileSize {
+		return "", ErrMessageTooLarge
+	}
+	sum := sha256.Sum256(data)
+	payload := append(writeString(hex.EncodeToString(sum[:])), data...)
+	response, err := c.request(CmdPutFile, payload)
+	if err != nil {
+		return "", err
+	}
+	if err := fileStatus(response); err != nil {
+		return "", err
+	}
+	id, _, err := readString(response, 1)
+	return id, err
+}
+
+// GetFile leaves the file in place, so a retry can fetch it again.
+func (c *Client) GetFile(id string) ([]byte, error) {
+	response, err := c.request(CmdGetFile, writeString(id))
+	if err != nil {
+		return nil, err
+	}
+	if err := fileStatus(response); err != nil {
+		return nil, err
+	}
+	checksum, offset, err := readString(response, 1)
+	if err != nil {
+		return nil, err
+	}
+	data := response[offset:]
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != checksum {
+		return nil, ErrInvalidChecksum
+	}
+	return data, nil
+}
+
+func (c *Client) DeleteFile(id string) error {
+	response, err := c.request(CmdDeleteFile, writeString(id))
+	if err != nil {
+		return err
+	}
+	return fileStatus(response)
+}
+
+func fileStatus(response []byte) error {
+	status, err := decodeStatusResponse(response)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case StatusOK:
+		return nil
+	case StatusNotFound:
+		return ErrNotFound
+	case StatusInvalidChecksum:
+		return ErrInvalidChecksum
+	case StatusMessageTooLarge:
+		return ErrMessageTooLarge
+	case StatusInternalError:
+		return ErrServerError
+	default:
+		return fmt.Errorf("unexpected status: %d", status)
+	}
 }

@@ -7,6 +7,7 @@ A lightweight, high-performance TCP-based message broker with FIFO queues, writt
 - **Simple FIFO queues** with atomic pickup operations
 - **TCP-based protocol** for efficient binary communication
 - **Message timeout & requeue** - messages automatically return to queue if not deleted
+- **File store** for attachments too large for a message
 - **SHA256 checksum validation** for data integrity
 - **Prometheus metrics** for observability
 - **Client libraries** in Go and Python with CLI tools
@@ -53,7 +54,8 @@ GUID. Deduplicate by application job ID and make side effects idempotent.
 Open or recovery errors stop startup. Failed writes return an internal error.
 If the disk fills or storage fails, stop the broker, fix storage and check
 the database before retrying. For backup or restore, stop BBMB and copy the
-whole file, preserving ownership and permissions. Restoring an older copy
+whole file, preserving ownership and permissions. Stored files live beside it
+in `<db>.files` (mode `0700`), so copy that directory too. Restoring an older copy
 can replay deleted jobs and omit newer ones.
 
 ### Using the Go Client
@@ -164,6 +166,31 @@ BBMB uses a simple binary protocol over TCP:
 3. **PICKUP_WITH_RECEIPT (0x05)** - Pick up a message with a fresh delivery receipt
 4. **ACKNOWLEDGE (0x06)** - Delete only the current delivery using its receipt
 5. **LIST_AVAILABLE_QUEUES (0x07)** - List queue names with at least one available message
+6. **PUT_FILE (0x08)** - Store a file (returns an ID)
+7. **GET_FILE (0x09)** - Fetch a file by ID
+8. **DELETE_FILE (0x0A)** - Delete a file by ID
+
+### Files
+
+Store a file, send its ID in a message, and let the consumer fetch it:
+
+```python
+file_id = client.put_file(data)      # producer
+data = client.get_file(file_id)      # consumer
+client.delete_file(file_id)          # optional
+```
+
+The Go client has `PutFile`, `GetFile` and `DeleteFile`. Files can be up to
+64 MB. Fetching leaves the file in place, so a redelivered message can fetch
+it again. Files are independent of queues: acknowledging a message does not
+delete the files it mentions.
+
+The broker deletes files 14 days after they were stored. Change this with
+`--file-ttl=72h`. Choose a lifetime longer than a message can wait in its
+queue, and handle `NotFound`. A put retried after a lost reply stores a
+second copy, which expires in the same way.
+
+Any client that can reach the broker can fetch a file if it knows the ID.
 
 ### Queue discovery
 
@@ -231,6 +258,8 @@ Access Prometheus metrics at `http://localhost:9877/metrics`
 - `bbmb_pickup_wait_duration_seconds_total` - Total wall time spent waiting in long-poll pickup
 - `bbmb_empty_after_wait_total` - Total long-poll pickup requests that timed out empty
 - `bbmb_active_connections` - Current active connections
+- `bbmb_files` - Files currently stored
+- `bbmb_files_bytes` - Disk space used by stored files
 
 **Per-queue metrics:**
 - `bbmb_queue_messages_total{queue="name"}` - Total messages in queue
@@ -241,6 +270,7 @@ Access Prometheus metrics at `http://localhost:9877/metrics`
 ```
 server/
 ├── queue/          # Queue and message data structures
+├── files/          # File store
 ├── protocol/       # Binary protocol codec
 ├── tcp/            # TCP server and handlers
 ├── metrics/        # Prometheus metrics

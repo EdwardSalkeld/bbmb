@@ -6,10 +6,13 @@ import unittest
 from unittest.mock import Mock, patch
 
 from bbmb_client.client import (
+    MAX_FILE_SIZE,
     MAX_MESSAGE_SIZE,
     BBMBError,
     Client,
+    InvalidChecksumError,
     MessageTooLargeError,
+    NotFoundError,
 )
 
 
@@ -22,6 +25,9 @@ class ClientTests(unittest.TestCase):
             (5, client.pickup_with_receipt, ("q",)),
             (6, client.acknowledge, ("q", "guid", "receipt")),
             (7, client.list_available_queues, ()),
+            (8, client.put_file, (b"data",)),
+            (9, client.get_file, ("id",)),
+            (10, client.delete_file, ("id",)),
         ]
         for command, operation, args in operations:
             cases = [
@@ -54,6 +60,30 @@ class ClientTests(unittest.TestCase):
             receive.return_value = (7, b"\4")
             with self.assertRaises(MessageTooLargeError):
                 client.list_available_queues()
+
+    def test_files(self):
+        client = Client()
+        data = b"binary\0\xff"
+        checksum = client._write_string(hashlib.sha256(data).hexdigest())
+        with patch.object(client, "_write_frame") as send, patch.object(
+            client, "_read_frame"
+        ) as receive:
+            receive.return_value = (8, b"\0" + client._write_string("id"))
+            self.assertEqual(client.put_file(data), "id")
+            send.assert_called_with(8, checksum + data)
+            receive.return_value = (9, b"\0" + checksum + data)
+            self.assertEqual(client.get_file("id"), data)
+            send.assert_called_with(9, client._write_string("id"))
+            receive.return_value = (9, b"\0" + checksum + b"corrupt")
+            with self.assertRaises(InvalidChecksumError):
+                client.get_file("id")
+            receive.return_value = (10, b"\2")
+            with self.assertRaises(NotFoundError):
+                client.delete_file("id")
+            send.reset_mock()
+            with self.assertRaises(MessageTooLargeError):
+                client.put_file(bytes(MAX_FILE_SIZE + 1))
+            send.assert_not_called()
 
     def test_broker_addresses(self):
         for address, host, port in [
